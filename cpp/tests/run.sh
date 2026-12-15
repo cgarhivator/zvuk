@@ -45,7 +45,7 @@ cmake --build "$CPP/build" -j"$JOBS" >/dev/null
 
 DIR=$(ls -d "$CPP/build/CMakeFiles/"*".dir" | head -1)
 O=$DIR/src
-CORE="$O/decoder.cpp.o $O/waveform.cpp.o $O/stretcher.cpp.o $O/player.cpp.o $O/settings.cpp.o $O/vendor_impl.cpp.o"
+CORE="$O/decoder.cpp.o $O/waveform.cpp.o $O/stretcher.cpp.o $O/player.cpp.o $O/settings.cpp.o $O/filepicker.cpp.o $O/vendor_impl.cpp.o"
 UIO="$O/ui.cpp.o"
 SDL="-lSDL2 -lSDL2_ttf"
 
@@ -159,7 +159,7 @@ if [ "$ASAN" = 1 ]; then
     fi
     cmake --build "$B2" -j"$JOBS" >/dev/null
     D2=$(ls -d "$B2/CMakeFiles/"*".dir" | head -1)/src
-    C2="$D2/decoder.cpp.o $D2/waveform.cpp.o $D2/stretcher.cpp.o $D2/player.cpp.o $D2/settings.cpp.o $D2/vendor_impl.cpp.o"
+    C2="$D2/decoder.cpp.o $D2/waveform.cpp.o $D2/stretcher.cpp.o $D2/player.cpp.o $D2/settings.cpp.o $D2/filepicker.cpp.o $D2/vendor_impl.cpp.o"
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/stress.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_stress_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/seekrace.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_seek_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/settingstest.cpp" $C2 "$D2/ui.cpp.o" $INC $LIBS $SDL -fsanitize=address -o "$BIN/t_settings_asan"

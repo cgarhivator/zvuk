@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
 // Headless test for the per-file speed/pitch memory: the JSON store itself, the
-// Player auto-save hooks, the save_speed / save_pitch gating, and clicking the
-// settings panel through the real SDL event path.
+// Player auto-save hooks, the save_speed / save_pitch gating, the remembered
+// window geometry, and clicking the settings panel through the real SDL event
+// path.
 //
 // Every Settings object here is pointed at a throwaway file under /tmp so the
 // test never touches ~/.config/zvuk.
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -229,10 +231,11 @@ static void test_ui(const AudioData& audio, const std::string& title) {
     check("only one modal at a time", !ui.help_open());
     check("bottom-panel button laid out", ui.settings_button().w > 0);
     std::vector<SDL_Rect> rows = ui.settings_rows();
-    check("three clickable rows laid out", rows.size() == 3);
-    if (rows.size() != 3)
+    check("four clickable rows laid out", rows.size() == 4);
+    if (rows.size() != 4)
         return;
-    const SDL_Rect speed_row = rows[0], pitch_row = rows[1], reset_row = rows[2];
+    const SDL_Rect speed_row = rows[0], pitch_row = rows[1],
+                   remember_row = rows[2], reset_row = rows[3];
 
     // 2. Clicking "Save speed" turns it on and records the current speed.
     {
@@ -319,10 +322,10 @@ static void test_ui(const AudioData& audio, const std::string& title) {
         push_key(SDLK_s);
         ui.run(0.2);
         std::vector<SDL_Rect> rows = ui.settings_rows();
-        check("the panel reopens after a quit", rows.size() == 3);
-        if (rows.size() != 3)
+        check("the panel reopens after a quit", rows.size() == 4);
+        if (rows.size() != 4)
             return;
-        SDL_Rect c = center_of(rows[2]);
+        SDL_Rect c = center_of(rows[3]);
         push_click(c.x, c.y);
         ui.run(0.3);
         check("reset_all clears the stored files", settings.file_count() == 0);
@@ -331,6 +334,72 @@ static void test_ui(const AudioData& audio, const std::string& title) {
 
         Settings fresh(path);
         check("reset_all is on disk", fresh.load() && fresh.file_count() == 0);
+        fresh.load();
+        check("reset_all keeps the window setting",
+              fresh.remember_window() == settings.remember_window() &&
+                  fresh.window().width == settings.window().width);
+    }
+
+    // 7. The window size: 75% of the display's width, 50% of its height, and the
+    //    "Remember window" row that keeps whatever the user made of it.
+    {
+        SDL_Rect wide = window_size_for(2560, 1440);
+        check("three quarters wide, half high", wide.w == 1920 && wide.h == 720);
+        SDL_Rect small = window_size_for(1366, 768);
+        check("a laptop screen gets 1024 wide and the floor high",
+              small.w == 1024 && small.h == 400);
+        SDL_Rect short_ = window_size_for(1920, 600);
+        check("a short display keeps the floor height",
+              short_.h == 400 && short_.w == 1440);
+        SDL_Rect tiny = window_size_for(600, 300);
+        check("a tiny display keeps the usable floor",
+              tiny.w >= 600 && tiny.h >= 400);
+
+        // Which stored sizes a screen can actually open at.
+        check("a size under the floor is left alone",
+              !remembered_size_usable(400, 300, 1920, 1080));
+        check("a size kept on a bigger monitor is left alone",
+              !remembered_size_usable(2000, 1200, 1366, 768));
+        check("a size that just fits is used",
+              remembered_size_usable(1366, 768, 1366, 768));
+        check("an unmeasurable screen leaves only the floor",
+              remembered_size_usable(2000, 1200, 0, 0));
+
+        check("remembering starts off",
+              !settings.remember_window() && settings.window().width == 0);
+
+        SDL_Rect c = center_of(remember_row);
+        push_click(c.x, c.y);
+        ui.run(0.3);
+        check("clicking the row turns remembering on", settings.remember_window());
+
+        SDL_Rect live = ui.window_geometry();
+        Settings::Window g = settings.window();
+        check("the live window is what got stored",
+              live.w > 0 && g.width == live.w && g.height == live.h);
+        check("the stored window is on disk", [&] {
+            Settings fresh(path);
+            fresh.load();
+            return fresh.remember_window() && fresh.window().width == live.w;
+        }());
+
+        push_key(SDLK_w);  // 'w' is the shortcut for the row
+        ui.run(0.3);
+        check("'w' turns remembering off", !settings.remember_window());
+        check("turning it off drops the stored window",
+              settings.window().width == 0);
+
+        push_key(SDLK_w);
+        ui.run(0.3);
+        check("'w' turns remembering on", settings.remember_window());
+
+        // A stored size opens the next window.
+        settings.set_window(120, 90, 900, 500, true);
+        std::unique_ptr<Ui> second = std::make_unique<Ui>(player, settings, title);
+        SDL_Rect opened = second->window_geometry();
+        check("the stored size opens the next window",
+              opened.w == 900 && opened.h == 500);
+        second.reset();  // gone before the first window, so SDL is shut down once
     }
 }
 

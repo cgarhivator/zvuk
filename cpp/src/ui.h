@@ -2,8 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
 #pragma once
 
+#include <atomic>
+#include <chrono>
+#include <functional>
 #include <map>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <SDL.h>
@@ -15,15 +20,102 @@
 
 inline constexpr int kBottomPanelHeight = 110;
 
+// The window size a display of this shape gets: 75% of its width and 50% of its
+// height, never below the 600x400 the panel needs and never past the display
+// itself.  Split out of Ui::default_window_size() so the arithmetic is testable
+// without a display.
+SDL_Rect window_size_for(int screen_w, int screen_h);
+
+// Whether a stored window size is one this screen can use: at or above the
+// 600x400 floor and at or below the screen itself (a screen_w of zero says the
+// display could not be measured).  Ui::restore_window_geometry() uses it to
+// ignore geometry left over from another monitor or another build.
+bool remembered_size_usable(int width, int height, int screen_w, int screen_h);
+
+// A modal box: the natural size when the window can show all of it, otherwise
+// the window minus a margin, always centered in it.
+SDL_Rect modal_box_for(int window_w, int window_h, int natural_w, int natural_h);
+
+// What the shortcut table wants: the width its key and description columns
+// measure in each half of the table, in pixels of text.
+struct HelpColumns {
+    int key_width[2] = {0, 0};
+    int desc_width[2] = {0, 0};
+};
+
+// The shortcut table laid out for a window of this size: how many columns it
+// needs, the box it sits in, and the room each column has.  Every width here is
+// a width in pixels of text, never a scale factor: text is clipped at a column
+// edge when there is truly no room for it, never squeezed.
+struct HelpLayout {
+    SDL_Rect box;                // the modal box the table is drawn in
+    int columns = 1;             // 1, or 2 when one column does not fit
+    int rows_in_column = 0;      // rows the longest column carries
+    int pad_left = 0;            // box edge to the first key
+    int key_gap = 0;             // a key to its description
+    int col_gap = 0;             // one column to the next
+    int row_pitch = 0;           // a line of text plus the air above the next
+    int key_width[2] = {0, 0};   // room a column has for its keys
+    int desc_width[2] = {0, 0};  // room a column has for its descriptions
+};
+HelpLayout help_layout_for(int window_w, int window_h, int rows,
+                           const HelpColumns& natural, int line_height);
+
+// Where the settings panel's columns sit, and how wide its box has to be for a
+// hint to be drawn at the width its own text measures.  The offsets are from the
+// box's left edge; `hint_room` is what the box leaves for a hint, which is less
+// than the hint wants only when the window itself is too small for the panel.
+struct SettingsColumns {
+    SDL_Rect box;
+    int label_x = 0;
+    int value_x = 0;
+    int hint_x = 0;
+    int hint_room = 0;
+};
+SettingsColumns settings_columns_for(int window_w, int window_h, int natural_h,
+                                     int label_w, int value_w, int hint_w);
+
 class Ui {
 public:
-    // The settings store drives the "Settings" panel: the two auto-save
-    // toggles, the values stored for the current file, and reset-all.
+    // The settings store drives the "Settings" panel: the three toggles (save
+    // speed, save pitch, remember window) and reset-all.
     Ui(Player& player, Settings& settings, const std::string& title);
+    // The same window with nothing loaded: it shows an empty waveform until a
+    // file is opened through the "Open" button.  `title` is only the window
+    // title suffix here.
+    Ui(Settings& settings, const std::string& title);
     ~Ui();
 
     Ui(const Ui&) = delete;
     Ui& operator=(const Ui&) = delete;
+
+    // Swaps in a player built for a newly opened file (nullptr detaches the
+    // current one); the waveform view and its cache are rebuilt for it.  The
+    // caller owns the Player, and must keep it alive while it is attached.
+    void set_player(Player* player);
+    bool has_file() const { return player_ != nullptr; }
+
+    // How to open a file when the user asks for one: `load` is called with the
+    // path the file picker returned and returns the player for it (nullptr plus
+    // `error` text on failure).  open_file() attaches the result, so main.cpp
+    // owns the AudioData/Player lifetime and the UI owns the view.  Without a
+    // loader the "Open" button and Ctrl+O do nothing.
+    void set_loader(
+        std::function<Player*(const std::string& path, std::string& error)> load) {
+        loader_ = std::move(load);
+    }
+
+    // What the "Open" button ends up doing: replace the current file with
+    // `path`, or ask the desktop for one when `path` is empty.  Returns false
+    // with `error` filled when the file could not be read.  The dialog is
+    // asynchronous: with an empty path this only starts it and returns true, and
+    // the chosen file lands on a later frame.
+    bool open_file(const std::string& path, std::string& error);
+
+    // Ask the desktop for a file without blocking the window: the dialog runs on
+    // a worker thread and the answer lands through open_file() on a later frame.
+    // This is what the "Open" button and Ctrl+O do.
+    void request_open_file();
 
     // exit_after_seconds > 0 closes the window automatically (testing aid).
     // dump_path saves the final frame as a bitmap (testing aid, no display
@@ -34,10 +126,17 @@ public:
 
     // Read-only view of what draw() laid out, for the headless UI tests: the
     // modal state, the bottom-panel Settings button, and the settings rows in
-    // draw order (save speed, save pitch, reset all).
+    // draw order (save speed, save pitch, remember window, reset all).
     bool settings_open() const { return show_settings_; }
     bool help_open() const { return show_help_; }
     SDL_Rect settings_button() const { return settings_button_; }
+    SDL_Rect open_button() const { return open_button_; }
+    // Transient message shown in the waveform area (a failed open, a missing
+    // file picker), or empty when nothing is being reported.
+    std::string status_message() const;
+    // The window as it ended up: width and height in the coordinates draw()
+    // uses.  The tests use it to check the opening size.
+    SDL_Rect window_geometry() const { return SDL_Rect{0, 0, width_, height_}; }
     std::vector<SDL_Rect> settings_rows() const {
         std::vector<SDL_Rect> out;
         for (const HitRow& hit : hit_rows_)
@@ -46,6 +145,8 @@ public:
     }
 
 private:
+    void init(const std::string& title);
+    std::string window_title() const;
     void capture_frame(const std::string& path);
     int waveform_height() const {
         return std::max(100, height_ - kBottomPanelHeight);
@@ -55,14 +156,24 @@ private:
     void zoom(double zoom_factor, int mouse_x);
     void pan(int mouse_x);
     void scale_window(double scale_factor);
+    // Opening size and position: 75% of the primary display, unless the
+    // settings have a remembered window to put back.
+    void default_window_size();
+    void restore_window_geometry();
+    void save_window_geometry(bool force = false);
+    void toggle_remember_window();
+    double file_duration() const { return player_ ? player_->duration() : 0.0; }
 
     SDL_Texture* text(TTF_Font* font, const std::string& s, SDL_Color color);
 
     void draw();
+    void draw_waveform();
     void handle_key(const SDL_Event& e);
     void handle_left_click(int x, int y);
     void draw_help_overlay();
     void draw_settings_overlay();
+    void finish_open_file();
+    void set_status(const std::string& message, double seconds);
 
     static bool point_in(const SDL_Rect& r, int x, int y) {
         return r.w > 0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
@@ -70,14 +181,18 @@ private:
 
     Player* player_;
     Settings* settings_;
+    std::string title_;  // window-title suffix when no file is loaded
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     TTF_Font* font_ = nullptr;
     TTF_Font* font_bold_ = nullptr;
 
-    int width_ = 1280;
+    int width_ = 1280;   // fallback: init() opens 75% of the display instead
     int height_ = 720;
     double scale_ = 1.0;
+    // Last time the window geometry was written down, so dragging a window does
+    // not rewrite the settings file on every event.
+    std::chrono::steady_clock::time_point geometry_saved_{};
 
     double view_start_ = 0.0;
     double view_duration_ = 1.0;
@@ -91,13 +206,34 @@ private:
     // Clickable areas, recorded by draw() and hit-tested by the event loop:
     // the "Settings" button in the bottom panel and the rows of the settings
     // overlay.
-    enum Row { kRowSpeed, kRowPitch, kRowReset };
+    enum Row { kRowSpeed, kRowPitch, kRowRemember, kRowReset };
     struct HitRow {
         SDL_Rect rect;
         Row row;
     };
     SDL_Rect settings_button_{};
+    SDL_Rect open_button_{};
     std::vector<HitRow> hit_rows_;
+
+    // A short message in the waveform area: what went wrong with the last open,
+    // or that no file picker exists.  It fades after `status_until_`.
+    std::string status_message_;
+    std::chrono::steady_clock::time_point status_until_{};
+
+    // What "Open" runs on a worker thread, so the window keeps redrawing while
+    // the system dialog is up.  The dialog answers through shared state rather
+    // than through Ui, because closing the window while it is open would leave
+    // the worker writing to a dead object.
+    struct FileRequest {
+        FileRequest(std::string start_dir, std::string title)
+            : start_dir_(std::move(start_dir)), title_(std::move(title)) {}
+        std::string start_dir_;
+        std::string title_;
+        std::atomic<bool> open{true};
+        std::string path;  // set before `open` turns false
+    };
+    std::shared_ptr<FileRequest> request_;
+    std::function<Player*(const std::string& path, std::string& error)> loader_;
 
     std::vector<ColumnExtent> columns_;
     int columns_count_ = 0;
