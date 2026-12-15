@@ -9,7 +9,15 @@ and `-` (with `Ctrl` for pitch) change speed and pitch, and **F1** lists the key
 
 ```bash
 ./build/zvuk /path/to/song.mp3      # .wav and .mp3
+./build/zvuk                        # an empty window: Open it with Ctrl+O
 ```
+
+Run it without a file and the window still opens - empty, waiting for the **Open**
+button (next to **Settings**, in the panel at the bottom right) or **Ctrl+O**, which
+ask the desktop's own file dialog (zenity or kdialog, whichever is installed) and
+start it in the folder the last file came from.  Nothing is linked for that: the
+dialog is a short-lived child process, and if no such tool exists the window says
+so instead of failing.
 
 **The name lives in one line.** `src/appinfo.h` defines `kAppName = "Zvuk"`: the
 window title is `Zvuk - <file>`, and `CMakeLists.txt` reads that same constant to
@@ -233,6 +241,7 @@ including the details that used to differ between builds.
 |---|---|
 | `Space` | Play / pause |
 | `Left click` | Seek to that position |
+| `Ctrl` + `O` | Open another file (the same dialog as the **Open** button; plain `O` is still loop-out) |
 | `R` | Reset to the loop-in point if one is set, otherwise to the start |
 | `0` / `Num 0` | Reset speed to 1.00× and pitch to 0 semitones |
 | `Mouse wheel` | Zoom in / out around the cursor |
@@ -243,7 +252,8 @@ including the details that used to differ between builds.
 | `I` / `O` | Loop-in / loop-out at the playhead |
 | `P` | Clear loop points |
 | `F1` | Toggle the help overlay (moved here from `H`) |
-| `S` | Toggle the settings panel (per-file speed/pitch saving) |
+| `S` | Toggle the settings panel (per-file speed/pitch saving, remembered window) |
+| `W` | Remember window position and size, on / off (the same as the panel's **Remember window** row) |
 | `PageUp` / `PageDown` | Window scale ×1.10 / ÷1.10 |
 | `Esc` | Close the settings panel if it is open, otherwise quit (`Esc` also quits while the help overlay is open) |
 
@@ -273,14 +283,34 @@ are, and the `+` / `-` ladders then continue from 1.00×. The implementation is
 * Auto-looping still needs both `I` and `O`. With only `I` set, playback stops at
   the end of the file — but the next `Space` restarts from the loop-in point.
 
-## Saved speed and pitch
+## Settings
 
-Press `S` (or the **Settings** button in the bottom-right panel) for a small panel
-with two toggles — **Save speed** and **Save pitch** — a **Reset all saved speeds
-and pitches** button, and the values remembered for the file that is open.
+Press `S` (or the **Settings** button in the bottom-right panel) for a small panel:
+three toggles — **Save speed**, **Save pitch**, **Remember window** — and a
+**Reset all saved speeds and pitches** button.  `W` flips the window toggle without
+opening the panel.
 
 * The store is one JSON file: `~/.config/zvuk/settings.json` (`$XDG_CONFIG_HOME`
-  is honoured, `--settings-path <file>` redirects it).
+  is honoured, `--settings-path <file>` redirects it):
+
+  ```json
+  {
+    "version": 1,
+    "save_speed": false,
+    "save_pitch": true,
+    "last_dir": "/home/you/music",
+    "remember_window": true,
+    "window": {"x": 240, "y": 180, "width": 1440, "height": 720, "has_position": true},
+    "files": {
+      "song.mp3": {"speed": 1.06, "pitch": -1.5 }
+    }
+  }
+  ```
+
+  `last_dir` and `window` are left out entirely when there is nothing to remember,
+  which is also how a store written before those settings existed reads: an absent
+  key is a default, not a broken file.
+
 * Each file is keyed by its **name**, not its full path, so the same song found in
   another folder keeps its speed and pitch.
 * A speed or pitch change is written immediately when the matching toggle is on.
@@ -291,14 +321,73 @@ and pitches** button, and the values remembered for the file that is open.
   ladders continue from it.
 * Speed saving is **off** by default, pitch saving is **on** (speed is the easier
   one to change by accident while listening).
-* The reset button wipes every stored speed and pitch but leaves the two toggles
-  alone. Nothing is deleted when the settings file simply does not exist yet, and
-  a corrupt file is treated as an empty store rather than an error.
+* **Remember window** is off by default.  Turning it on writes the window's size
+  and place as they are at that moment; moving or resizing it afterwards writes
+  again (a burst of drag events collapses to one write), turning it off drops what
+  was kept and stops writing.  A remembered place that no longer lands on any
+  display is ignored while the remembered size is still used.
+* The reset button wipes every stored speed and pitch but leaves the toggles, the
+  remembered folder and the window alone: it clears the per-file memory only.
+  Nothing is deleted when the settings file simply does not exist yet, and a
+  corrupt file is treated as an empty store rather than an error.
 
 `src/settings.{h,cpp}` is the whole feature: a small hand-written JSON
 reader/writer (no JSON dependency), the `Settings` class, and an atomic save (write
 `settings.json.tmp`, then rename). `tests/storecheck.sh` writes a fixture with that
 writer and reads it back, which is what keeps the two sides of the file in agreement.
+
+## Window size
+
+The window opens **75% of the display's width** wide and **50% of its height**
+tall.  Each half comes straight from the display, so the shape is what the screen
+says rather than a fixed 16:9:
+
+```
+2560x1440 -> 1920x720        1366x768 -> 1024x400        1920x600 -> 1440x400
+```
+
+Never smaller than 600x400, which is what the waveform plus the bottom panel needs;
+a display that cannot be measured at all falls back to 1280x720 (that is what the
+headless test driver gets, on purpose — `SDL_GetCurrentVideoDriver()` says `dummy`,
+and sizing a real window from its stand-in 1024x768 would be meaningless).
+`PageUp` / `PageDown` scale from there, and with **Remember window** on the size and
+place you last left the window are the ones it opens at - except a size that does not
+fit the screen it is being restored on, which stays where it belongs instead of
+opening a window too big for the monitor.
+
+`window_size_for()` and `remembered_size_usable()` in `src/ui.cpp` hold that
+arithmetic as free functions, so `tests/src/settingstest.cpp` checks them without a
+display in front of it, and `tests/appcheck.sh` checks the remembered geometry
+against the whole program.
+
+## Overlays
+
+The help table and the settings panel are sized by the text they hold, measured in
+the fonts they are drawn in: a box is as wide as its widest label, its value or key
+column, and the description or hint beside it.  Nothing is stretched to fit - a
+window too small for a line clips the tail of that line instead of squeezing it, and
+the gaps between columns give way before any text loses pixels.
+
+* The help table lists its 17 shortcuts in **one column** when that column fits the
+  window at its natural width, and splits into **two columns** when the window is
+  too narrow or too short for it (the default 1440x720 window takes one column; the
+  1440x540 window a 1920x1080 screen gets takes two).
+* The settings panel's rows are `label  ON/OFF  hint`, the panel as wide as the
+  widest of the three, so a hint such as "auto-saves every speed change" is drawn at
+  the width its own text measures.
+
+Neither panel is ever wider than the window it is drawn in.  A help table that does
+not fit gives up its gaps first - 20 px between a key and its description and 20 px
+between two columns, never below 8 and 10 - and only then the tails of the longest
+descriptions; at the 600x400 minimum window the 17 shortcuts cannot all keep their
+natural width, so some tails clip there.  A window too short for the table simply
+ends the column where the box ends.  The settings panel keeps its labels and its
+`ON`/`OFF` values whole and lets the hint column take the loss, which is what
+`settings_columns_for()` reports as `hint_room`.
+
+`help_layout_for()`, `settings_columns_for()` and `modal_box_for()` in `src/ui.cpp`
+hold that layout as free functions, which `tests/src/helpcheck.cpp` checks over a
+range of window sizes without a display in front of it.
 
 ## Fonts
 
@@ -309,11 +398,15 @@ Mono, Liberation Mono, FreeMono, Noto Sans Mono. Override with
 ## Command line
 
 ```
-zvuk <audio file> [--no-audio] [--settings-path <file>]
+zvuk [audio file] [--no-audio] [--settings-path <file>]
 ```
 
-With no file argument it looks for `sample.mp3`, `audio.mp3`, `test.mp3`,
-`sample.wav`, `audio.wav`, `test.wav` in the current directory.
+With a file argument it opens that file.  With none it still starts the player:
+it first looks for `sample.mp3`, `audio.mp3`, `test.mp3`, `sample.wav`,
+`audio.wav`, `test.wav` in the current directory, and when none of those is there
+it opens the window with nothing loaded and waits for the **Open** button or
+`Ctrl + O` - the console keeps printing the same `Usage:` / "no default found"
+lines it always did.
 Audio is decoded once into memory as interleaved float at the file's own sample
 rate and channel count (stereo stays stereo; a file with more than two channels
 is folded to stereo), and the output device is opened at that rate and that
@@ -330,6 +423,9 @@ Extra flags used for automated testing, harmless to leave in:
 - `--settings-path <file>` — use this settings file instead of
   `~/.config/zvuk/settings.json`. The test scripts use it so they never touch the
   real config.
+- `--open-dialog` — open the file dialog immediately, the way pressing the **Open**
+  button does.  With `ZVUK_FILE_PICKER=<script>` standing in for zenity/kdialog,
+  that is how `tests/appcheck.sh` drives the dialog headlessly.
 
 Those make headless runs possible, which is handy over SSH or for screenshots:
 
@@ -342,14 +438,15 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/zvuk song.wav \
 
 | File | Role |
 |---|---|
-| `src/main.cpp` | argument parsing, default file candidates |
+| `src/main.cpp` | argument parsing, default file candidates, the `AudioData`/`Player` lifetime the loader shares with the window |
 | `src/appinfo.h` | the app name (`kAppName`), shared by the window title and the CMake target name |
 | `src/decoder.{h,cpp}` | WAV/MP3 → interleaved float frames plus a channel count; peak-normalised with headroom, more than two channels folded to stereo (dr_wav, minimp3) |
 | `src/stretcher.{h,cpp}` | Rubber Band real-time C API wrapper: one planar buffer per channel |
 | `src/player.{h,cpp}` | feeder thread, output chunk queue, miniaudio device / pump fallback, speed-pitch-loop-seek state, settings auto-save |
-| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, reset |
+| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, `last_dir`, the `remember_window` toggle and stored window geometry, reset |
+| `src/filepicker.{h,cpp}` | the system file dialog: finds zenity or kdialog (or `$ZVUK_FILE_PICKER`), builds the command line starting at the folder of the file that was open, reads the answer back, empty for a cancel or for a machine with no picker |
 | `src/waveform.{h,cpp}` | per-pixel min/max sample buckets for the visible window |
-| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays |
+| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the Open button and the file it hands to the loader, the default window size and the remembered geometry |
 | `src/vendor_impl.cpp` | defines the `MINIAUDIO_IMPLEMENTATION` / `MINIMP3_IMPLEMENTATION` / `DR_WAV_IMPLEMENTATION` macros exactly once |
 | `build.sh` | configure + build (and optionally install / test / clean); every path is derived from its own location |
 | `deps.sh` | answers "which dependency prefix should we build against?" (env, `deps.txt`, or an existing cmake cache) |

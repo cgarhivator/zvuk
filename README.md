@@ -9,21 +9,26 @@ change pitch, `S` opens Settings, **F1** lists the keys.  Speed goes from 0.25x 
 4x in 3% steps and keeps the pitch; pitch goes in semitones and keeps the length.
 Both are heard within tens of milliseconds, because the Rubber Band time-stretcher
 is driven in real time rather than as an offline render.  `.wav` and `.mp3`, mono
-or stereo.
+or stereo.  Pass a file to open it, or run the program on its own and open one from
+the window (**Open** button or `Ctrl`+`O`, which starts in the folder of the file you
+had last, using the desktop's own zenity or kdialog).
 
 ```bash
 sh cpp/build.sh --install          # cpp/dist/bin/zvuk
 sh cpp/appimage.sh                # cpp/dist/zvuk-<version>-x86_64.AppImage
-./cpp/dist/zvuk-v0.3-x86_64.AppImage song.mp3
+./cpp/dist/zvuk-v0.4-x86_64.AppImage song.mp3
+./cpp/dist/zvuk-v0.4-x86_64.AppImage          # or open the file from the window
 ```
 
 - **[cpp/README.md](cpp/README.md)** - building, dependencies, controls, the
-  saved-per-file settings, how the AppImage is put together, and the source layout.
+  saved-per-file settings and remembered window, how the AppImage is put together,
+  and the source layout.
 - **[cpp/tests/run.sh](cpp/tests/run.sh)** - the test harnesses (`sh cpp/tests/run.sh --asan`).
 - **[LICENSE](LICENSE)** - GPL-2.0-or-later.
 - **[THIRD_PARTY.md](THIRD_PARTY.md)** - what the app links and why that fixes the licence.
 
-There is no install step and no config daemon: settings live in
+There is no install step and no config daemon: settings (saved speeds and pitches,
+the folder to start file dialogs in, window position and size) live in
 `~/.config/zvuk/settings.json`, and desktop entries are only created by the
 AppImage's own "integrate" action.
 
