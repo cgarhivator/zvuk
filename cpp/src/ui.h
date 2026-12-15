@@ -147,6 +147,7 @@ public:
 private:
     void init(const std::string& title);
     std::string window_title() const;
+    void set_window_icon();  // the committed artwork: titlebar and taskbar
     void capture_frame(const std::string& path);
     int waveform_height() const {
         return std::max(100, height_ - kBottomPanelHeight);

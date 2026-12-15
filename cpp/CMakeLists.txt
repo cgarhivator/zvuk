@@ -77,6 +77,7 @@ add_executable(${APP_TARGET}
     src/player.cpp
     src/settings.cpp
     src/filepicker.cpp
+    src/appicon.cpp
     src/ui.cpp
     src/vendor_impl.cpp
 )

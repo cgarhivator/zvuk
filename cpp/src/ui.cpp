@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
 #include "ui.h"
+#include "appicon.h"
 #include "appinfo.h"
 #include "filepicker.h"
 
@@ -168,6 +169,7 @@ void Ui::init(const std::string& title) {
     if (!window_)
         throw std::runtime_error(std::string("SDL_CreateWindow failed: ") +
                                  SDL_GetError());
+    set_window_icon();
 
     // "Remember window" puts back the size and place the last session had,
     // before anything looks at the window's size.
@@ -425,6 +427,24 @@ void Ui::toggle_remember_window() {
         save_window_geometry(true);
     else
         settings_->set_window(0, 0, 0, 0, false);
+}
+
+// The app icon, from src/appicon.cpp: what a titlebar, a taskbar entry and an
+// Alt+Tab switcher show.  The pixels are compiled in, so this works the same from
+// a build directory and from inside a read-only AppImage, and it needs no image
+// decoder.  A desktop environment that ignores the icon changes nothing else.
+void Ui::set_window_icon() {
+    SDL_Surface* icon = SDL_CreateRGBSurfaceWithFormatFrom(
+        const_cast<void*>(static_cast<const void*>(kAppIconRGBA)),
+        kAppIconWidth, kAppIconHeight, 32, kAppIconWidth * 4,
+        SDL_PIXELFORMAT_RGBA32);
+    if (!icon)
+        return;
+
+    SDL_SetWindowIcon(window_, icon);
+    // The surface borrows the array, so freeing it leaves the pixels owned by
+    // appicon.cpp; SDL keeps its own copy of the icon for the window.
+    SDL_FreeSurface(icon);
 }
 
 Ui::~Ui() {

@@ -19,3 +19,8 @@ cpp/deps.txt
 # generated screenshots and run logs
 *.bmp
 *.log
+
+# the icon artwork (design/icon.png), kept out of the repository on purpose:
+# cpp/make_icons.sh copies what the app ships into cpp/appimage/ and
+# cpp/src/appicon.{h,cpp}, and those generated files are committed instead.
+design/

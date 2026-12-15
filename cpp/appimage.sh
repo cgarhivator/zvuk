@@ -14,10 +14,12 @@
 #      The installed binary's RUNPATH is $ORIGIN/../lib, which is exactly this
 #      layout, so the bundled libraries are found inside the image with no
 #      patching and no absolute paths.
-#   2. adds the pieces an AppImage needs around it: AppRun, <app>.desktop,
-#      <app>.svg (plus hicolor PNG sizes), metainfo, and the licence texts in
+#   2. adds the pieces an AppImage needs around it: AppRun, <app>.desktop, the
+#      icon PNGs in every hicolor size, metainfo, and the licence texts in
 #      usr/share/licenses/<app>/ (the image ships GPL libraries, so it must ship
-#      their licence too).
+#      their licence too).  The icons are committed as PNGs of each size, by
+#      cpp/make_icons.sh, so this script only copies them and needs no image
+#      tooling of its own.
 #   3. runs appimagetool, which squashes the AppDir into one self-mounting file.
 #   4. extracts the result and runs the app headless out of it, to prove the
 #      bundle is complete.
@@ -86,19 +88,6 @@ fill_template() {
         "$1" > "$2"
 }
 
-rasterize() {
-    # rasterize <svg> <pixels> <png>   (any one of three renderers will do)
-    if command -v rsvg-convert >/dev/null 2>&1; then
-        rsvg-convert -w "$2" -h "$2" -o "$3" "$1"
-    elif command -v inkscape >/dev/null 2>&1; then
-        inkscape -w "$2" -h "$2" "$1" -o "$3" 2>/dev/null
-    elif command -v convert >/dev/null 2>&1; then
-        convert -background none -density "$2" "$1" "$3"
-    else
-        return 1
-    fi
-}
-
 # ---------------------------------------------------------------- 1. the build
 if [ ! -x "$BUILD/$APP_BIN" ]; then
     echo "no $BUILD/$APP_BIN; building first"
@@ -120,25 +109,32 @@ chmod 755 "$APPDIR/AppRun"
 
 fill_template "$TEMPLATE_DIR/app.desktop.in" "$APPDIR/$APP_SLUG.desktop"
 
-# The icon in the AppDir root is what an AppImage exposes; the hicolor tree is
-# what a desktop environment uses once the AppImage is integrated.
-cp "$TEMPLATE_DIR/app.svg" "$APPDIR/$APP_SLUG.svg"
-mkdir -p "$APPDIR/usr/share/icons/hicolor/scalable/apps"
-cp "$TEMPLATE_DIR/app.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/$APP_SLUG.svg"
-
-if rasterize "$TEMPLATE_DIR/app.svg" 128 "$APPDIR/.DirIcon"; then
-    for size in 16 32 48 64 128 256; do
-        dir=$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps
-        mkdir -p "$dir"
-        rasterize "$TEMPLATE_DIR/app.svg" "$size" "$dir/$APP_SLUG.png" || break
-    done
-    # a root-level PNG as well: some tools look for a bitmap next to the SVG
-    rasterize "$TEMPLATE_DIR/app.svg" 256 "$APPDIR/$APP_SLUG.png" || true
-else
-    cp "$TEMPLATE_DIR/app.svg" "$APPDIR/.DirIcon"
-    echo "note: no SVG renderer found (rsvg-convert, inkscape or convert);" >&2
-    echo "      the AppImage carries the vector icon only." >&2
+# The icon: committed PNGs, one per size, which cpp/make_icons.sh derives from the
+# artwork in design/.  Staging them is copying files, nothing more:
+#
+#   .DirIcon             the icon an AppImage shows for the file itself
+#   <slug>.png           a bitmap next to the desktop file, which some tools look for
+#   hicolor/<n>x<n>/apps the icons a desktop environment picks once the image is
+#                        integrated - they must be named after the app for the
+#                        Icon=<slug> line above to find them.
+ICON=$TEMPLATE_DIR/icon.png
+if [ ! -f "$ICON" ] || [ ! -d "$TEMPLATE_DIR/icons" ]; then
+    echo "missing $ICON or $TEMPLATE_DIR/icons" >&2
+    echo "regenerate them from the artwork:  sh cpp/make_icons.sh" >&2
+    exit 1
 fi
+cp "$ICON" "$APPDIR/.DirIcon"
+cp "$ICON" "$APPDIR/$APP_SLUG.png"
+for size in 16 24 32 48 64 128 256; do
+    src=$TEMPLATE_DIR/icons/$size.png
+    if [ ! -f "$src" ]; then
+        echo "missing $src; sh cpp/make_icons.sh writes all seven sizes" >&2
+        exit 1
+    fi
+    dir=$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps
+    mkdir -p "$dir"
+    cp "$src" "$dir/$APP_SLUG.png"
+done
 
 if [ -f "$TEMPLATE_DIR/app.appdata.xml.in" ]; then
     mkdir -p "$APPDIR/usr/share/metainfo"
