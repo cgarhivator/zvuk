@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-FileCopyrightText: 2026 Ivan Arsic
+//
+// Help table and settings panel geometry: the shortcut table, the settings panel
+// and the box they are drawn in.  Every row that is measured at the size its own
+// text needs, and the table takes a second column only when the window cannot
+// hold a single one.  Run without a display.
+//
+// Built and run by tests/run.sh.
+
+#include "ui.h"
+
+#include <SDL2/SDL.h>
+
+#include <cstdio>
+#include <string>
+
+// What the text in the overlays measures at 18 px: widths taken from the same
+// font the player draws with, so the layout is checked against real text rather
+// than numbers invented in the test.
+static HelpColumns natural_columns() {
+    HelpColumns n;
+    n.key_width[0] = 187;    // "Ctrl + Shift + (+/-)"
+    n.desc_width[0] = 418;   // "Reset position (to loop-in if set)"
+    n.key_width[1] = 220;    // "PageUp / PageDown"
+    n.desc_width[1] = 473;   // "Open another file (or the Open button)"
+    return n;
+}
+
+static int fails = 0;
+
+static void check(const char* what, bool ok) {
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok)
+        ++fails;
+}
+
+// The number of rows each column carries, and how tall the box has to be.
+static int rows_in(HelpLayout lay) { return lay.rows_in_column; }
+
+int main() {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
+        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    const int rows = 17;          // the shortcuts the help overlay lists
+    const int line_h = 21;        // one line of the 18 px font
+    const int natural_one_w = 24 + 220 + 20 + 473 + 20;   // one column, natural gaps
+    const int natural_two_w = 24 + 187 + 20 + 418 + 20 + 220 + 20 + 473 + 20;  // two columns
+
+    struct Case { int w, h; int min_desc; const char* what; };
+    const Case cases[] = {
+        {1920, 1080, 120, "a 1920x1080 window"},
+        {1440, 720,  120, "the default window on a 1920x1440 screen"},
+        {1440, 540,  120, "the default window on a 1920x1080 screen"},
+        {1280, 720,  120, "the fallback window"},
+        {1024, 768,  120, "a 1024x768 window"},
+        {800, 600,   120, "a window dragged near its minimum"},
+        // The 600x400 minimum cannot show 17 shortcuts at their natural width in
+        // two columns; what it has left is what the descriptions get, and the
+        // rest of a line clips.
+        {600, 400,   20,  "the 600x400 minimum window"},
+    };
+
+    for (const Case& c : cases) {
+        const int avail_w = c.w - 24, avail_h = c.h - 20;
+        HelpLayout lay = help_layout_for(c.w, c.h, rows, natural_columns(), line_h);
+
+        std::printf("--- %dx%d (%s)\n", c.w, c.h, c.what);
+        std::printf("    box %dx%d at %d,%d  columns=%d rows=%d key_gap=%d col_gap=%d "
+                    "desc=%d,%d\n",
+                    lay.box.w, lay.box.h, lay.box.x, lay.box.y, lay.columns,
+                    rows_in(lay), lay.key_gap, lay.col_gap, lay.desc_width[0],
+                    lay.desc_width[1]);
+
+        // The box always sits inside the window it is drawn in.
+        check("box inside the window",
+              lay.box.x >= 12 && lay.box.y >= 10 &&
+              lay.box.x + lay.box.w <= c.w - 12 && lay.box.y + lay.box.h <= c.h - 10);
+
+        // A column of text always keeps room enough to read.
+        check("descriptions keep room", lay.desc_width[0] >= c.min_desc &&
+                                        (lay.columns == 1 || lay.desc_width[1] >= c.min_desc));
+        check("box never wider than the window", lay.box.w <= avail_w);
+
+        // The rows that fit in the box are the ones that can be read.
+        int visible = 0;
+        for (int y = 55; y + line_h <= lay.box.h - 4; y += lay.row_pitch)
+            ++visible;
+        check("rows shown in the box", visible * lay.columns >= 10);
+
+        // One column is used only when it genuinely fits, so the table never
+        // clips at its natural size.
+        if (lay.columns == 1) {
+            check("single column fits the window",
+                  lay.box.w <= avail_w && lay.box.h <= avail_h);
+            // The overlay draws every row into the one column it has; a layout
+            // that says otherwise would leave half the table invisible.
+            check("one column holds every row", lay.rows_in_column == rows);
+        }
+        else {
+            check("two columns need the room they take",
+                  lay.rows_in_column * 2 >= rows);
+            // When the window is narrower than the natural table the gaps give
+            // way first: the key gap to its 8 px floor, the gap between columns
+            // to its 10 px floor, and only then the descriptions.
+            if (lay.box.w < natural_two_w) {
+                check("narrow window shrinks the key gap", lay.key_gap <= 8);
+                check("narrow window shrinks the column gap", lay.col_gap <= 10);
+            }
+        }
+    }
+
+    // The default window on a real 1920x1440 screen: one column of 17 rows, at
+    // the full natural width, because it fits.
+    {
+        HelpLayout lay = help_layout_for(1440, 720, rows, natural_columns(), line_h);
+        check("default window uses one column", lay.columns == 1);
+        check("default window keeps natural width",
+              lay.desc_width[0] == 473 && lay.key_width[0] == 220 &&
+              lay.key_gap == 20);
+        check("default window shows every row",
+              rows_in(lay) == rows && 55 + (rows - 1) * lay.row_pitch + line_h <=
+                                             lay.box.h);
+    }
+
+    // A window too short for 17 rows takes the second column.
+    {
+        HelpLayout lay = help_layout_for(1440, 540, rows, natural_columns(), line_h);
+        check("short window uses two columns", lay.columns == 2);
+        check("short window splits the rows", rows_in(lay) == 9);
+        check("short window keeps natural widths",
+              lay.desc_width[0] == 418 && lay.desc_width[1] == 473 &&
+              lay.box.w == natural_two_w);
+    }
+
+    // The smallest window cannot show all 17 shortcuts at their natural width: the
+    // gaps shrink to their floors and the descriptions then share what is left, so
+    // the box is exactly as wide as the window allows and a long tail clips.
+    {
+        HelpLayout lay = help_layout_for(600, 400, rows, natural_columns(), line_h);
+        check("minimum window keeps both columns", lay.columns == 2);
+        check("minimum window shrinks the key gap", lay.key_gap >= 8 && lay.key_gap < 20);
+        check("minimum window keeps a gap between columns", lay.col_gap >= 10);
+        check("minimum window spends the window on text",
+              lay.box.w == 600 - 24 && lay.desc_width[0] + lay.desc_width[1] <= 200);
+        check("minimum window fits its box", lay.box.w <= 600 - 24 &&
+                                             lay.box.h <= 400 - 20);
+    }
+
+    // The settings panel: its three rows are as wide as their hint text, and the
+    // panel only shrinks when the window cannot show it all.
+    {
+        const int natural_h = 300;
+        SettingsColumns wide = settings_columns_for(1440, 720, natural_h, 176, 34, 319);
+        check("wide window shows the whole hint",
+              wide.hint_room >= 319 && wide.box.w == 30 + 176 + 25 + 34 + 25 + 319 + 20);
+        check("wide window keeps the panel natural height", wide.box.h == natural_h);
+
+        SettingsColumns small = settings_columns_for(600, 400, natural_h, 176, 34, 319);
+        check("small window clamps the panel", small.box.w == 600 - 24);
+        check("small window still leaves room for a hint", small.hint_room >= 120);
+        check("small window centers the panel",
+              small.box.x == (600 - small.box.w) / 2 &&
+              small.box.y == (400 - small.box.h) / 2);
+    }
+
+    std::printf("%s\n", fails ? "helpcheck FAIL" : "helpcheck ok");
+    SDL_Quit();
+    return fails ? 1 : 0;
+}

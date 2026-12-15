@@ -12,12 +12,19 @@ sh cpp/tests/run.sh --all      # also the latency and sustained-rate reports
 sh cpp/tests/run.sh --asan     # also stress + seekrace + settings with AddressSanitizer
 sh cpp/tests/racecheck.sh      # prove the seek fix: the pre-fix sources must FAIL
 sh cpp/tests/storecheck.sh     # prove the settings store matches the documented layout
+sh cpp/tests/appcheck.sh       # the built binary: no argument, a file argument, the Open dialog
 ```
 
 Nothing needs a display or a sound card: `SDL_VIDEODRIVER=dummy`,
 `SDL_AUDIODRIVER=dummy` are set by the scripts and `Player` is built with
-`no_audio=true`.  Compiled harnesses go to `bin/`, run logs to `tmp/`, and both
-directories are safe to delete.  `run.sh` exits non-zero if any harness fails.
+`no_audio=true`.  One consequence of the dummy driver worth knowing when a
+harness looks at window size: it reports a stand-in 1024x768 "display", so
+`Ui::default_window_size()` (the 75%-wide, 50%-tall default) skips it and the
+dumped frames keep the historical 1280x720, while `settingstest` checks that rule
+against a real display list and `helpcheck` checks the overlay layout as plain
+numbers.  Compiled harnesses go to `bin/`, run logs to
+`tmp/`, and both directories are safe to delete.  `run.sh` exits non-zero if any
+harness fails.
 
 Run them from any working directory: each script finds `cpp/` through its own
 location, and the compile/link flags for the hand-linked objects come from
@@ -35,13 +42,51 @@ here hardcodes a machine path).
 | `src/seekrace.cpp` | rapid seeks while the feeder is mid-block: playback keeps running at the new position, and play-after-EOF restarts from the right point |
 | `src/stress.cpp` | randomised speed/pitch/seek/loop hammering from the "UI" side while the feeder stretches (the old Rubber Band reconfigure segfault) |
 | `src/titletest.cpp` | the window caption comes from the single `kAppName` definition in `src/appinfo.h` |
-| `src/settingstest.cpp` | the settings store end to end: JSON round trip, key-is-filename (same name in another folder, different names apart), Player auto-save gated on `save_speed`/`save_pitch`, a corrupt file read as empty, `reset_all()`, and clicking the panel (rows, reset button, click outside, `S`, `Esc` closes the panel before quitting) through real SDL events, plus the help key: `F1` opens the overlay and takes the modal slot from the settings panel, plain `h` does nothing.  Every file it writes is under `/tmp` |
+| `src/settingstest.cpp` | the settings store end to end: JSON round trip, key-is-filename (same name in another folder, different names apart), Player auto-save gated on `save_speed`/`save_pitch`, a corrupt file read as empty, `reset_all()`, and clicking the panel (rows, reset button, click outside, `S`, `Esc` closes the panel before quitting) through real SDL events, plus the help key: `F1` opens the overlay and takes the modal slot from the settings panel, plain `h` does nothing, and the remembered window geometry (`W`, stored on a size or move, restored on the next start, with `window_size_for` and `remembered_size_usable` checked as plain numbers no display is involved in).  Every file it writes is under `/tmp` |
 | `src/storecheck.cpp`, `storecheck.sh` | settings-store format: the fixture is written by the C++ writer, read back by the C++ reader, and the summary is matched against the values documented in `src/settings.h` and against a fixed reference file; a missing file must read as empty |
+| `src/opentest.cpp` | opening a file from inside the window: the Open button and `Ctrl + O` launch the dialog, an answer replaces the file the window shows (waveform, caption, loop bounds, the speed stored for that file's name), a cancel and an unreadable answer leave the current file alone.  Injected into `Ui` through `set_player()` and `set_loader()`, with a fake dialog and a fake picker |
+| `src/pickertest.cpp`, `pickertest.sh` | the picker helper in `src/filepicker.cpp`: which desktop tool it picks, the command line it builds (the folder it starts in comes from the file that was open), and how an answer, a cancel, and a machine with no picker at all come back.  Stand-in picker scripts under `tmp/` keep it headless |
+| `src/helpcheck.cpp` | the help table and the settings panel measured against a range of window sizes (1920x1080 down to the 600x400 minimum): the box is never bigger than the window, the help table keeps **one** column at the default 1440x720 window so its descriptions sit at the width they measured, splits to two columns only when one column cannot fit, and both gaps hit their floors before any description loses pixels; the settings panel is as wide as its widest label, value and hint, so a hint has room at its natural width (`modal_box_for`, `help_layout_for`, `settings_columns_for` as plain numbers, no window involved) |
 | `src/decodertest.cpp` | every fixture decodes at its **own** sample rate and length (22.05 kHz and 48 kHz MP3s, mono and stereo, plus mono WAVs — the `mp3dec_ex_close()` before reading `dec.info` bug made every MP3 play at 44.1 kHz), and with peak normalisation that leaves headroom (`<= 0.90`, at the -1 dBFS target) so Rubber Band's ~1 dB ring cannot clip |
 | `src/bypasstest.cpp` | 1.00x / 0 st plays **without** Rubber Band: the whole file arrives bit-identical to the decoded input (n samples out for n in, no startup delay), pitch-only changes still retune the audio (440 Hz -> 494 Hz at +2 st) while the length is untouched, and four crossings back to 1.00x mid-file each leave **no hole** at the hand-over from the stretcher to the raw copy |
 | `src/stereotest.cpp` | stereo end to end: a file with 1/3/4/5 channels folds to 1/2/2/2 by the documented rule (mean of the even channels on the left, of the odd ones on the right, peak kept at -1 dBFS), `Player` keeps two channels and counts **frames**, the waveform is the mono downmix it drew before, 1.00x hands back the interleaved decoded frames, and each stretched side matches the same side played through a plain mono `Player` - exactly for the correlated fixture (one source mixed to two levels, which is what real music is), within a documented bound for the deliberately uncorrelated pair of tones, because Rubber Band shares its analysis between the channels.  Its 3-5 channel fixtures are written into `tmp/` |
 | `src/latencytest.cpp` | report only: how fast a speed change becomes audible, seek accuracy, loop bounds |
 | `src/ratetest.cpp` | report only: sustained playback rate at several speeds (error should stay under ~1%) |
+
+## Starting the program the way a desktop does (`appcheck.sh`)
+
+The other harnesses link library objects; this one drives the finished
+`cpp/build/zvuk` binary through the three ways it can start, because "running
+the executable alone opens the player" and "the dialog opens in the folder of
+the file that was open" are properties of the whole program:
+
+* with **no** argument it opens a window instead of refusing to start, exits
+  cleanly, and still prints the same console message (including the line about
+  no default file);
+* with a **file** argument the file opens as it always did, and its folder is
+  the one stored for the next dialog;
+* with a **stand-in picker** on `PATH` (`tmp/app/fakepicker.sh`, which records
+  the arguments it was given) the Open button's dialog brings that file into
+  the window that started empty, an empty answer (a cancel) leaves the window
+  as it was, and a machine with no zenity or kdialog reports that on the console
+  and inside the window without crashing;
+* with the **window setting** on, a stored size and place are the ones the window
+  opens at (read out of the dump's BMP header), a place that no longer lands on a
+  display is dropped while the size is kept, and a session that remembers writes
+  both back; with it off, a stored size is ignored and nothing about the window is
+  written.
+
+Each case runs under `HOME=tmp/app/home` with `--settings-path` pointing at a
+throwaway file, so nothing reaches the settings of the machine running the
+tests, and `--dump-frame` compares what the window shows: the frame reached
+through the dialog and the frame reached by naming the same file on the command
+line have to be the same image, so the dialog cannot leave a half-loaded file,
+a stale waveform, or the previous caption behind.  `SDL_VIDEODRIVER=dummy`
+keeps it headless: the real window code runs, it just draws to a null driver.
+The window-size checks therefore measure the fallback an unmeasurable display
+gets (the dummy driver reports a stand-in 1024x768 screen, which `ui.cpp`
+deliberately does not size a window from); the 75% arithmetic itself is checked
+as a plain function in `settingstest`.
 
 ## The race proof (`racecheck.sh`)
 
@@ -65,12 +110,16 @@ that passes for the wrong reason.
 The store layout is documented in `cpp/README.md` and written by
 `cpp/src/settings.cpp`.  The proof is that the writer and the reader agree on it:
 
-* `src/storecheck.cpp write <path>` writes a fixture (two toggles, two file keys,
-  one entry with only a pitch) with the C++ writer;
+* `src/storecheck.cpp write <path>` writes a fixture (two toggles, the folder last
+  opened, the "remember window" toggle with a size and place, two file keys, one
+  entry with only a pitch) with the C++ writer;
   `storecheck read <path>` prints any store in a canonical, diffable form.
 * `storecheck.sh` writes the fixture, reads it back, and compares the summary with
   the values documented in `cpp/src/settings.h`.  A missing file must read as
-  empty, not as defaults.
+  empty, not as defaults; a store written **before** the window settings existed
+  must read as defaults of its own (`remember_window` off, no geometry) rather than
+  as a broken file; and a store with nothing worth remembering must not carry the
+  `last_dir` or `window` keys at all.
 
 `run.sh` runs this as part of every suite, including under `--asan`.
 

@@ -96,6 +96,8 @@ link resettest "$CORE $UIO" "$SDL" t_reset
 link titletest "$CORE $UIO" "$SDL" t_title
 link zeroui "$CORE $UIO" "$SDL" t_ui
 link settingstest "$CORE $UIO" "$SDL" t_settings
+link opentest "$CORE $UIO" "$SDL" t_open
+link helpcheck "$CORE $UIO" "$SDL" t_help
 link storecheck "$O/settings.cpp.o" "" t_store
 link decodertest "$CORE" "" t_decode
 link bypasstest "$CORE" "" t_bypass
@@ -110,6 +112,8 @@ run stress t_stress test.wav 3
 run titletest t_title test.wav 1
 run zeroui t_ui test.wav 1
 run settingstest t_settings test.wav 1
+run opentest t_open test.wav 3
+run helpcheck t_help test.wav 1
 
 # The unity-bypass harness walks whole files and pins four seams, so it needs the
 # 60 s fixture rather than the 12 s one the others use.
@@ -128,6 +132,20 @@ fi
 
 # The settings store format is a file contract: check the writer/reader pair.
 if ! sh "$TESTS/storecheck.sh"; then
+    STATUS=1
+fi
+
+# The file picker is a helper that runs zenity or kdialog: check which one it
+# picks, the command line it builds, and how an answer or a cancel comes back.
+# Stand-in picker scripts in tmp/ keep it headless.
+if ! sh "$TESTS/pickertest.sh"; then
+    STATUS=1
+fi
+
+# The two ways the program starts, end to end through cpp/build/zvuk: with a file
+# named on the command line, and without one (an empty window, then the same file
+# through the dialog behind the "Open" button).
+if ! sh "$TESTS/appcheck.sh"; then
     STATUS=1
 fi
 
@@ -163,11 +181,13 @@ if [ "$ASAN" = 1 ]; then
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/stress.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_stress_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/seekrace.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_seek_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/settingstest.cpp" $C2 "$D2/ui.cpp.o" $INC $LIBS $SDL -fsanitize=address -o "$BIN/t_settings_asan"
+    eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/opentest.cpp" $C2 "$D2/ui.cpp.o" $INC $LIBS $SDL -fsanitize=address -o "$BIN/t_open_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/bypasstest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_bypass_asan"
     echo "--- AddressSanitizer (every Player call instrumented)"
     run stress_asan t_stress_asan test.wav 3
     run seekrace_asan t_seek_asan test.wav 3
     run settingstest_asan t_settings_asan test.wav 1
+    run opentest_asan t_open_asan test.wav 1
     run bypasstest_asan t_bypass_asan long22.wav 1
 fi
 
