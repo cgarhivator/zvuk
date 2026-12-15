@@ -3,10 +3,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "decoder.h"
+#include "filepicker.h"
 #include "player.h"
 #include "settings.h"
 #include "ui.h"
@@ -39,6 +42,7 @@ int main(int argc, char** argv) {
     bool dump_help = false;  // hidden testing flag: --dump-help <path.bmp>
     bool dump_settings = false;  // hidden testing flag: --dump-settings <path.bmp>
     std::string settings_path;   // hidden testing flag: --settings-path <path>
+    bool open_dialog = false;    // hidden testing flag: --open-dialog
     bool no_audio = false;
     double autoexit = 0.0;  // hidden testing flag: --autoexit <seconds>
 
@@ -58,6 +62,8 @@ int main(int argc, char** argv) {
             dump_settings = true;
         } else if (args[i] == "--settings-path" && i + 1 < args.size()) {
             settings_path = args[++i];
+        } else if (args[i] == "--open-dialog") {
+            open_dialog = true;
         } else if (path.empty()) {
             path = args[i];
         }
@@ -72,43 +78,85 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,
                      "No audio file given and no default found "
                      "(sample.mp3 / audio.mp3 / test.mp3 / *.wav).\n");
-        return 1;
+        // Opening an empty window is what running the executable alone does: the
+        // "Open" button fills it in.
     }
 
-    AudioData audio;
-    try {
-        audio = load_audio(path);
-    } catch (const std::exception& ex) {
-        std::fprintf(stderr, "Error: %s\n", ex.what());
-        return 1;
-    }
+    // Per-file speed/pitch memory, and the directory the "Open" button starts a
+    // search in. The store lives in ~/.config/zvuk/settings.json;
+    // --settings-path redirects it, which is what the test harnesses use.
+    Settings settings(settings_path.empty() ? Settings::default_path()
+                                            : settings_path);
+    settings.load();
 
-    try {
-        Player player(audio, no_audio);
+    // What the player points at: the decoded file, then the player built from it.
+    // Player holds a reference to the AudioData, so the two are always freed
+    // together, and always in that order: player first.
+    std::optional<AudioData> audio;
+    std::unique_ptr<Player> player;
 
-        std::fprintf(stderr, "loaded: %d Hz, %d channel%s, %.2f s\n", audio.sample_rate,
-                     audio.channels, audio.channels == 1 ? "" : "s", player.duration());
+    // Reads a file and shows it, at startup and again for every file the "Open"
+    // button picks.  Returns the player to show, or nullptr with `error` filled;
+    // the UI keeps the old file in that case.
+    auto open_file = [&](const std::string& file, std::string& error) -> Player* {
+        AudioData decoded;
+        try {
+            decoded = load_audio(file);
+        } catch (const std::exception& ex) {
+            error = ex.what();
+            return nullptr;
+        }
 
-        // Per-file speed/pitch memory. The store lives in
-        // ~/.config/zvuk/settings.json; --settings-path redirects it, which is
-        // what the test harnesses use.
-        Settings settings(settings_path.empty() ? Settings::default_path()
-                                                : settings_path);
-        settings.load();
-        const std::string key = Settings::key_for(path);
-        player.attach_settings(&settings, key);
+        player.reset();
+        audio = std::move(decoded);
+        try {
+            player = std::make_unique<Player>(*audio, no_audio);
+        } catch (const std::exception& ex) {
+            error = ex.what();
+            player.reset();
+            audio.reset();
+            return nullptr;
+        }
 
-        // Apply what is stored for this file, but only for the dimensions whose
+        std::fprintf(stderr, "loaded: %d Hz, %d channel%s, %.2f s\n",
+                     audio->sample_rate, audio->channels,
+                     audio->channels == 1 ? "" : "s", player->duration());
+
+        // Remember what this file had stored, but only for the dimensions whose
         // toggle is on: with "save speed" off, speed always starts at 1.00x.
+        const std::string key = Settings::key_for(file);
+        player->attach_settings(&settings, key);
         Settings::Entry entry;
         settings.find(key, entry);
         if (settings.save_speed() && entry.has_speed)
-            player.set_speed(entry.speed);
+            player->set_speed(entry.speed);
         if (settings.save_pitch() && entry.has_pitch)
-            player.set_pitch(entry.pitch);
+            player->set_pitch(entry.pitch);
 
-        Ui ui(player, settings, path);
-        return ui.run(autoexit, dump_path, dump_help, dump_settings);
+        error.clear();
+        return player.get();
+    };
+
+    if (!path.empty()) {
+        std::string error;
+        Player* opened = open_file(path, error);
+        if (!opened) {
+            std::fprintf(stderr, "Error: %s\n", error.c_str());
+            return 1;
+        }
+        settings.set_last_dir(directory_of(path));
+    }
+
+    try {
+        std::unique_ptr<Ui> ui;
+        if (player)
+            ui = std::make_unique<Ui>(*player, settings, path);
+        else
+            ui = std::make_unique<Ui>(settings, "no file");
+        ui->set_loader(open_file);
+        if (open_dialog)
+            ui->request_open_file();  // what the "Open" button does
+        return ui->run(autoexit, dump_path, dump_help, dump_settings);
     } catch (const std::exception& ex) {
         std::fprintf(stderr, "Error: %s\n", ex.what());
         return 1;
