@@ -294,6 +294,9 @@ std::string Settings::key_for(const std::string& file_path) {
 bool Settings::load() {
     std::lock_guard<std::mutex> lock(mtx_);
     files_.clear();
+    last_dir_.clear();
+    remember_window_ = false;
+    window_ = Window{};
     if (path_.empty())
         return false;
 
@@ -319,6 +322,28 @@ bool Settings::load() {
     if (const Value* v = root.member("save_pitch"))
         if (v->kind == Value::kBool)
             save_pitch_ = v->boolean;
+    if (const Value* v = root.member("last_dir"))
+        if (v->kind == Value::kString)
+            last_dir_ = v->text;
+    if (const Value* v = root.member("remember_window"))
+        if (v->kind == Value::kBool)
+            remember_window_ = v->boolean;
+    // Every field is optional and a damaged block only leaves the geometry
+    // unset: the window then opens where this run would have opened it anyway.
+    if (const Value* box = root.member("window"); box && box->kind == Value::kObject) {
+        auto number = [box](const char* name, int& dst) {
+            if (const Value* v = box->member(name))
+                if (v->kind == Value::kNumber && v->number > -1e9 && v->number < 1e9)
+                    dst = static_cast<int>(v->number);
+        };
+        number("x", window_.x);
+        number("y", window_.y);
+        number("width", window_.width);
+        number("height", window_.height);
+        if (const Value* v = box->member("has_position"))
+            if (v->kind == Value::kBool)
+                window_.has_position = v->boolean;
+    }
 
     if (const Value* files = root.member("files"); files && files->kind == Value::kObject) {
         for (const auto& kv : files->members) {
@@ -351,6 +376,21 @@ bool Settings::save() {
     out += "  \"version\": 1,\n";
     out += std::string("  \"save_speed\": ") + (save_speed_ ? "true" : "false") + ",\n";
     out += std::string("  \"save_pitch\": ") + (save_pitch_ ? "true" : "false") + ",\n";
+    // Omitted rather than written as "": an empty starting directory means "let
+    // the picker decide", and it keeps the file tidy for hand-editing.
+    if (!last_dir_.empty())
+        out += "  \"last_dir\": \"" + json_escape(last_dir_) + "\",\n";
+    out += std::string("  \"remember_window\": ") +
+           (remember_window_ ? "true" : "false") + ",\n";
+    // Same idea as last_dir: no geometry at all is left out rather than written
+    // as a meaningless 0x0 box.
+    if (window_.width > 0 && window_.height > 0) {
+        out += "  \"window\": {\"x\": " + std::to_string(window_.x) +
+               ", \"y\": " + std::to_string(window_.y) + ", \"width\": " +
+               std::to_string(window_.width) + ", \"height\": " +
+               std::to_string(window_.height) + ", \"has_position\": " +
+               (window_.has_position ? "true" : "false") + "},\n";
+    }
     out += "  \"files\": {";
     bool first = true;
     for (const auto& kv : files_) {
@@ -492,6 +532,56 @@ void Settings::set_save_pitch(bool on) {
     {
         std::lock_guard<std::mutex> lock(mtx_);
         save_pitch_ = on;
+    }
+    save();
+}
+
+std::string Settings::last_dir() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return last_dir_;
+}
+
+void Settings::set_last_dir(std::string dir) {
+    // One shape for the stored value: no trailing slash.  Empty means "no
+    // preference", which is stored by leaving the field out.
+    while (dir.size() > 1 && dir.back() == '/')
+        dir.pop_back();
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (dir == last_dir_)
+            return;   // nothing changed: no rewrite
+        last_dir_ = std::move(dir);
+    }
+    save();
+}
+
+bool Settings::remember_window() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return remember_window_;
+}
+
+void Settings::set_remember_window(bool on) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (on == remember_window_)
+            return;   // nothing changed: no rewrite
+        remember_window_ = on;
+    }
+    save();
+}
+
+Settings::Window Settings::window() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return window_;
+}
+
+void Settings::set_window(int x, int y, int width, int height, bool has_position) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (x == window_.x && y == window_.y && width == window_.width &&
+            height == window_.height && has_position == window_.has_position)
+            return;   // nothing changed: no rewrite
+        window_ = Window{x, y, width, height, has_position};
     }
     save();
 }

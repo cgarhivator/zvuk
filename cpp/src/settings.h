@@ -19,6 +19,10 @@
 //     in the file for when it is turned back on.
 //   * entries are keyed by the file *name* only: the same basename in another
 //     directory shares its stored speed/pitch.
+//   * last_dir remembers the folder of the last file opened, so the "Open"
+//     picker already starts where the previous file was.
+//   * remember_window decides whether the window position and size are kept
+//     across runs; window holds what was last kept.
 class Settings {
 public:
     struct Entry {
@@ -26,6 +30,17 @@ public:
         double speed = 1.0;
         bool has_pitch = false;
         double pitch = 0.0;
+    };
+
+    // Where the window last was and how big it was.  `has_position` is false
+    // until a position has actually been seen, which is when the window should
+    // open centered instead.
+    struct Window {
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+        bool has_position = false;
     };
 
     Settings() : path_(default_path()) {}
@@ -56,13 +71,32 @@ public:
     void clear_speed(const std::string& key);
     void clear_pitch(const std::string& key);
 
-    // Forgets every stored speed and pitch. The two toggles are kept.
+    // Forgets every stored speed and pitch.  The toggles, last_dir and the
+    // window settings are kept: this clears the per-file memory only.
     void reset_all();
 
     bool save_speed() const;
     bool save_pitch() const;
     void set_save_speed(bool on);   // records then writes
     void set_save_pitch(bool on);
+
+    // Directory the "Open" file picker starts in, remembered across runs.  Empty
+    // when no file has been opened yet: the picker tool then picks its own
+    // starting directory.
+    std::string last_dir() const;
+    void set_last_dir(std::string dir);   // records then writes
+
+    // Whether the window position and size are remembered across runs.  Only
+    // the toggling itself is recorded; "Reset all" leaves it alone, because it
+    // clears the stored *speeds and pitches*, not the app's own settings.
+    bool remember_window() const;
+    void set_remember_window(bool on);   // records then writes
+
+    // The remembered window geometry, and the setter that records it.  Writes
+    // only when something actually changed, so dragging a window does not
+    // rewrite the file on every event.
+    Window window() const;
+    void set_window(int x, int y, int width, int height, bool has_position);
 
     size_t file_count() const;
 
@@ -73,6 +107,9 @@ private:
     std::string path_;
     bool save_speed_ = false;
     bool save_pitch_ = true;
+    std::string last_dir_;
+    bool remember_window_ = false;
+    Window window_;
     std::map<std::string, Entry> files_;
     mutable std::mutex mtx_;
 };
