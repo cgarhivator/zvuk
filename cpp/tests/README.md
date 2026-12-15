@@ -1,0 +1,91 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Ivan Arsic -->
+
+# Zvuk tests
+
+Headless harnesses for the C++ player.  They link the objects cmake builds in
+`cpp/build`, so they always test the current sources.
+
+```sh
+sh cpp/tests/run.sh            # configure/build cpp/, run every pass/fail harness
+sh cpp/tests/run.sh --all      # also the latency and sustained-rate reports
+sh cpp/tests/run.sh --asan     # also stress + seekrace + settings with AddressSanitizer
+sh cpp/tests/racecheck.sh      # prove the seek fix: the pre-fix sources must FAIL
+sh cpp/tests/storecheck.sh     # prove the settings store matches the documented layout
+```
+
+Nothing needs a display or a sound card: `SDL_VIDEODRIVER=dummy`,
+`SDL_AUDIODRIVER=dummy` are set by the scripts and `Player` is built with
+`no_audio=true`.  Compiled harnesses go to `bin/`, run logs to `tmp/`, and both
+directories are safe to delete.  `run.sh` exits non-zero if any harness fails.
+
+Run them from any working directory: each script finds `cpp/` through its own
+location, and the compile/link flags for the hand-linked objects come from
+`tests/flags.sh`, which asks `cpp/deps.sh` for the dependency prefix (nothing
+here hardcodes a machine path).
+
+## Harnesses
+
+| source | checks |
+| --- | --- |
+| `src/speedladder.cpp` | `+`/`-` walk fixed 3-point steps (1.00, 1.03 ... 4.00 / 0.97 ... 0.25) with no float drift, clamps at both ends, pitch untouched |
+| `src/zerotest.cpp` | the `0` / numpad-0 reset returns to exactly 1.00x and 0 semitones from anywhere on the ladder, and `+`/`-` continue from 1.00x |
+| `src/zeroui.cpp` | same reset driven through the real SDL key path (dummy video), dumps `zero_panel.bmp` showing the panel after the reset |
+| `src/resettest.cpp` | `r`, `i`/`o`/`p` and replay-after-end semantics: 8 scenarios (A-H) covering loop-in/loop-out combinations and the EOF replay point |
+| `src/seekrace.cpp` | rapid seeks while the feeder is mid-block: playback keeps running at the new position, and play-after-EOF restarts from the right point |
+| `src/stress.cpp` | randomised speed/pitch/seek/loop hammering from the "UI" side while the feeder stretches (the old Rubber Band reconfigure segfault) |
+| `src/titletest.cpp` | the window caption comes from the single `kAppName` definition in `src/appinfo.h` |
+| `src/settingstest.cpp` | the settings store end to end: JSON round trip, key-is-filename (same name in another folder, different names apart), Player auto-save gated on `save_speed`/`save_pitch`, a corrupt file read as empty, `reset_all()`, and clicking the panel (rows, reset button, click outside, `S`, `Esc` closes the panel before quitting) through real SDL events, plus the help key: `F1` opens the overlay and takes the modal slot from the settings panel, plain `h` does nothing.  Every file it writes is under `/tmp` |
+| `src/storecheck.cpp`, `storecheck.sh` | settings-store format: the fixture is written by the C++ writer, read back by the C++ reader, and the summary is matched against the values documented in `src/settings.h` and against a fixed reference file; a missing file must read as empty |
+| `src/decodertest.cpp` | every fixture decodes at its **own** sample rate and length (22.05 kHz and 48 kHz MP3s, mono and stereo, plus mono WAVs — the `mp3dec_ex_close()` before reading `dec.info` bug made every MP3 play at 44.1 kHz), and with peak normalisation that leaves headroom (`<= 0.90`, at the -1 dBFS target) so Rubber Band's ~1 dB ring cannot clip |
+| `src/bypasstest.cpp` | 1.00x / 0 st plays **without** Rubber Band: the whole file arrives bit-identical to the decoded input (n samples out for n in, no startup delay), pitch-only changes still retune the audio (440 Hz -> 494 Hz at +2 st) while the length is untouched, and four crossings back to 1.00x mid-file each leave **no hole** at the hand-over from the stretcher to the raw copy |
+| `src/stereotest.cpp` | stereo end to end: a file with 1/3/4/5 channels folds to 1/2/2/2 by the documented rule (mean of the even channels on the left, of the odd ones on the right, peak kept at -1 dBFS), `Player` keeps two channels and counts **frames**, the waveform is the mono downmix it drew before, 1.00x hands back the interleaved decoded frames, and each stretched side matches the same side played through a plain mono `Player` - exactly for the correlated fixture (one source mixed to two levels, which is what real music is), within a documented bound for the deliberately uncorrelated pair of tones, because Rubber Band shares its analysis between the channels.  Its 3-5 channel fixtures are written into `tmp/` |
+| `src/latencytest.cpp` | report only: how fast a speed change becomes audible, seek accuracy, loop bounds |
+| `src/ratetest.cpp` | report only: sustained playback rate at several speeds (error should stay under ~1%) |
+
+## The race proof (`racecheck.sh`)
+
+The seek fix (clearing the "input finished" flag on a seek/loop-back, plus the
+"position moved while this block was in the engine" guard) is only meaningful if
+the tests fail without it.  `racecheck.sh` derives pre-fix copies from the live
+sources automatically:
+
+* `cpp/src/player.cpp` with the `final_fed_ = false;` resets in
+  `seek()`/`loop_back_locked()` removed (the feeder's own reset is kept, since
+  without it the queue never refills) and the moved-guard replaced by
+  `if (false)`.  A second variant also drops the feeder's reset.
+
+Each variant runs three times: the current code must be **clean**, the pre-fix
+copy must **fail**.  The fix lines are found by their shape, and if they are not
+where the script expects them it aborts with a message instead of deriving a copy
+that passes for the wrong reason.
+
+## The settings store proof (`storecheck.sh`)
+
+The store layout is documented in `cpp/README.md` and written by
+`cpp/src/settings.cpp`.  The proof is that the writer and the reader agree on it:
+
+* `src/storecheck.cpp write <path>` writes a fixture (two toggles, two file keys,
+  one entry with only a pitch) with the C++ writer;
+  `storecheck read <path>` prints any store in a canonical, diffable form.
+* `storecheck.sh` writes the fixture, reads it back, and compares the summary with
+  the values documented in `cpp/src/settings.h`.  A missing file must read as
+  empty, not as defaults.
+
+`run.sh` runs this as part of every suite, including under `--asan`.
+
+## Notes
+
+* Timing scenarios tolerate ~0.1-0.15 s of drift per stage (`Ui::run(seconds)`
+  waits a little long under the dummy driver), so assertions use wide bounds.
+* `data/` holds the fixtures: `test.wav` and `test.mp3` (6 s, 44.1 kHz mono),
+  `long22.wav` (60 s, 22.05 kHz mono), `sr22050.mp3`, `sr48000.mp3` and
+  `sr48000_st.mp3` (2 s each at their own rate, the last one stereo), and
+  `stereo_lr.wav` (4 s stereo: a 440 Hz tone on the left, a 1310 Hz tone on the
+  right - deliberately uncorrelated).  Every one of them is a synthesised tone,
+  not a recording, so the suite works the same on any machine (see
+  `THIRD_PARTY.md`).  The stereo harness writes its own
+  multi-channel and correlated fixtures into `tmp/`.
+* The `RubberBand: WARNING: reconfigure(): window allocation required in
+  realtime mode` line is expected on the first speed/pitch change.
+* `zeroui.cpp` writes `zero_panel.bmp` into the current directory.

@@ -1,0 +1,382 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Ivan Arsic -->
+
+# Zvuk (C++ waveform player)
+
+A waveform player: the whole file is drawn as a waveform, clicking it seeks, `+`
+and `-` (with `Ctrl` for pitch) change speed and pitch, and **F1** lists the keys.
+`.wav` and `.mp3`.
+
+```bash
+./build/zvuk /path/to/song.mp3      # .wav and .mp3
+```
+
+**The name lives in one line.** `src/appinfo.h` defines `kAppName = "Zvuk"`: the
+window title is `Zvuk - <file>`, and `CMakeLists.txt` reads that same constant to
+name the executable (lower-cased, so `zvuk`). Change it, re-run cmake, and both
+follow.
+
+## Why speed/pitch changes are fast
+
+Rubber Band runs in real-time mode, so the pitch/time engine itself reacts
+instantly.  What decides how quickly a keypress is *heard* is how much already
+stretched audio sits in the output queue: audio stretched at the old speed still
+has to be played before the new speed becomes audible.
+
+| knob | value |
+|---|---|
+| stretched audio buffered ahead | `kDefaultMaxBufferSeconds = 0.2` (`kMaxBufferSeconds`, overridden by `WAVEFORM_BUFFER_SECONDS`) |
+| frames fed to the engine per step | 512 (`kFeedChunk`) |
+| audio callback period | miniaudio `periodSizeInFrames = 512` (~10 ms) |
+
+All Rubber Band `process()`/`retrieve()` calls live on one *feeder* thread. The
+`set_time_ratio()` / `set_pitch_scale()` calls come from the UI thread but are
+serialised against that loop by a mutex (`Player::stretcher_mtx_`): Rubber Band's
+real-time reconfigure path reallocates its internal windows — a large pitch
+change triggers it — and overlapping that with `process()` segfaults inside
+`librubberband`. The wait is under one 512-sample chunk, so a new tempo still
+lands on the very next chunk (~12 ms of stretched audio).
+
+A seek — a waveform click, `r`, a loop wrap, or replaying after the end — clears
+the queue and bumps a counter (`Player::seek_seq_`) that the feeder stamps each
+block with, so audio the feeder was mid-way through stretching for the position
+just left gets dropped rather than played. A seek also clears the
+"every input sample has been fed" flag: an empty queue right after a seek is not
+the end of the file. (Before that, `SPACE` to replay from the end frequently
+stopped instead of restarting.)
+
+Measured with the real audio device (ALSA/Pulse) at 44.1 kHz: after seven speed
+keypresses the audible rate settled within **0.22 s**, and sustained playback
+rates match the requested speed (0.25×, 0.5×, 2.93×, 3.95×) with no underruns.
+The engine is not the bottleneck either: at 44.1 kHz with 512-sample chunks it
+spends about 6 ms of CPU per second of source audio at speed 3 (≈170× realtime
+headroom), so the 0.2 s queue is refilled thousands of times per second.
+
+Trade-off: a 0.2 s buffer is less forgiving if the machine hiccups (a brief
+dropout instead of a hidden one). Raise it with an environment variable — the
+latency scales with it:
+
+```bash
+WAVEFORM_BUFFER_SECONDS=0.5 ./build/zvuk song.mp3   # smoother, 0.5 s lag
+WAVEFORM_BUFFER_SECONDS=2.0 ./build/zvuk song.mp3   # the old buffering that caused the lag
+```
+
+## Building
+
+Dependencies: SDL2 + SDL2_ttf (window, drawing, text), Rubber Band ≥ 3
+(`rubberband-c.h`; tested against 4.0.0), and a C++17 compiler. Audio decoding
+is vendored in [`vendor/`](vendor) — [miniaudio](https://github.com/mackron/miniaudio)
+for output, [minimp3](https://github.com/laylATF/minimp3) and
+[dr_wav](https://github.com/mackron/dr_libs) for decoding — so ffmpeg is not
+needed.
+
+With system packages (Debian/Ubuntu):
+
+```bash
+sudo apt install libsdl2-dev libsdl2-ttf-dev librubberband-dev cmake g++
+sh cpp/build.sh              # from anywhere: paths are derived from build.sh's own location
+```
+
+`cpp/build.sh` configures (once) and builds `cpp/build`, and takes
+`--prefix <path>` (a local dependency prefix, see below), `--reconfigure`,
+`--install`, `--tests`, `--clean`. Nothing in the repository names a machine's
+absolute path: the prefix to build against is resolved by `cpp/deps.sh` from
+`WF_DEPS_PREFIX` in the environment, else `cpp/deps.txt` (written by
+`--prefix`, not committed), else the prefix an existing `cpp/build` cache was
+configured with. So the folder can be renamed, moved to another machine, or built
+from any working directory.
+
+Without root access, download the `.deb`s and extract them into a prefix, then
+record that prefix once:
+
+```bash
+sh cpp/build.sh --prefix /path/to/prefix      # remembered in cpp/deps.txt
+```
+
+The same thing by hand, if you prefer plain cmake (`-S` names the source
+directory, so it works from anywhere):
+
+```bash
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release -DWF_DEPS_PREFIX=/path/to/prefix
+cmake --build cpp/build -j"$(nproc)"
+```
+
+`WF_DEPS_PREFIX` is expected to contain `usr/include` and
+`usr/lib/<triplet>` (i.e. the layout you get from `dpkg -x pkg.deb prefix`).
+Every sub-directory under those is globbed rather than assumed, so any triplet
+works; Debian's `SDL2/SDL_config.h` includes `<SDL2/_real_SDL_config.h>`, which
+lives in `usr/include/<triplet>/SDL2`. Caveats hit while setting that up here:
+
+- Ubuntu 26.04 splits SDL2: the actual `libSDL2-2.0.so.0` comes from the
+  `libsdl2-classic` package, not `libsdl2-dev`. Both must be extracted.
+- CMake deliberately links the **shared** SDL2 (`find_library(... NAMES
+  libSDL2.so SDL2 ...)`) — linking `libSDL2.a` would require naming every
+  transitive dep (pulse, X11, GL, …) by hand.
+- Rubber Band needs `libsamplerate`; the runtime package ships only
+  `libsamplerate.so.0`, so a `libsamplerate.so → libsamplerate.so.0` symlink is
+  required in the prefix for linking.
+- A prefix recorded in `cpp/deps.txt` that no longer exists is reported and
+  ignored, and the build falls back to the system packages instead of failing.
+
+## Running it (and `libSDL2_ttf-2.0.so.0: cannot open shared object file`)
+
+If the deps prefix lives in a private home directory (`drwxrwx---`), a
+*different* user on the same machine cannot read it, and a runpath pointing there
+is not enough: the run dies with
+
+```
+error while loading shared libraries: libSDL2_ttf-2.0.so.0: cannot open shared object file
+```
+
+After each build, `bundle_libs.sh` copies every library that resolved inside the
+deps prefix into `build/lib/`, named after their SONAME, and the binary's runpath
+is `$ORIGIN/lib` first. The walk is transitive (following `DT_NEEDED` entries), so
+what those libraries need is bundled too — `libsamplerate.so.0` and
+`libfftw3.so.3` for Rubber Band, `libstdc++` only if it happens to live in the
+prefix. Each copy also gets a runpath of `$ORIGIN`, which is what makes the copies
+find *each other* rather than the system versions. So the binary is
+self-contained next to its own `lib` directory and works for any user who can read
+the build tree. Turn the bundling off with `-DWF_BUNDLE_LIBS=OFF`; without
+`patchelf` the copies keep their own search paths and the bundle is less
+self-contained (the build says so out loud).
+
+Want a copy that survives the prefix disappearing? Install into `dist/` and move
+it anywhere — the installed binary's runpath is *only* `$ORIGIN/../lib`, it
+contains no path from the machine that built it:
+
+```bash
+sh cpp/build.sh --install          # cpp/dist/bin/zvuk + cpp/dist/lib/*.so
+cpp/dist/bin/zvuk song.mp3
+./cpp/build/zvuk song.mp3          # also fine: build/lib sits beside it
+```
+
+Only the locally-installed libraries are bundled; the rest (libc, libstdc++, X11,
+ALSA/Pulse/Wayland, freetype/harfbuzz) come from the system, so the binary needs a
+machine with those — that is, any normal desktop install of this distro, but not an
+unrelated one.
+
+## Distribution: one file
+
+Two ways to hand the app to somebody else, both produced from the same install
+output:
+
+```bash
+sh cpp/build.sh --install
+tar -C cpp/dist -czf zvuk.tar.gz bin lib          # a folder to unpack anywhere
+sh cpp/appimage.sh                                # one .AppImage file
+```
+
+`cpp/appimage.sh` builds (if needed), installs into a staging `cpp/appdir`, adds
+what an AppImage needs around the binary (`AppRun`, `zvuk.desktop`, an icon,
+metainfo), and packs the whole thing with
+[appimagetool](https://github.com/AppImage/appimagetool) into a single
+self-mounting executable:
+
+```bash
+git tag -a v0.2 -m "Zvuk 0.2"        # tag the commit you intend to ship
+sh cpp/appimage.sh                   # cpp/dist/zvuk-v0.2-x86_64.AppImage
+VERSION=1.0 sh cpp/appimage.sh       # or name it whatever you want
+./cpp/dist/zvuk-v0.2-x86_64.AppImage song.mp3
+```
+
+The middle part of that name is the version, taken from `git describe --always
+--dirty`: an **annotated** tag on the commit you are building (`v0.2`), otherwise
+the short commit hash (`zvuk-1a67f45`), with `-dirty` appended while the tree has
+uncommitted changes. A plain `git tag v0.1` is invisible to `git describe`, which
+is why tagging releases with `git tag -a` is worth the two extra characters. The
+last part is the architecture (`ARCH`), and the shape
+`<name>-<version>-<arch>.AppImage` is the AppImage naming convention; the same
+version string lands in `X-AppImage-Version` inside the desktop file, which is how
+AppImageLauncher and AppImageUpdate tell a new release apart from a second copy of
+the same one. `appimage.sh` never deletes earlier builds, so a superseded
+`.AppImage` in `cpp/dist` is yours to remove.
+
+The layout inside the image is `usr/bin/zvuk` + `usr/lib/*.so` +
+`usr/share/licenses/zvuk/`, which is exactly what the installed
+`$ORIGIN/../lib` runpath expects — the AppImage needs no
+patching of the binary. `appimagetool` (and its `mksquashfs`) is not in the
+repository: the script downloads the static build into the gitignored
+`cpp/tools/` once, or uses `APPIMAGETOOL=/usr/bin/appimagetool` / `NO_DOWNLOAD=1`.
+Finally it runs the finished image headless on `tests/data/test.wav` to prove the
+bundle is complete (`VERIFY=0` skips that).
+
+What is inside, and what is not: bundled are the prefix-provided libraries and
+what they need (SDL2, SDL2_ttf, Rubber Band, libsamplerate, libfftw3). Left to the
+target machine, as every other SDL2 AppImage does: libc, libstdc++, X11,
+ALSA/Pulse/Wayland, freetype. AppImages deliberately do not ship glibc, so the
+floor is the glibc and libstdc++ this build links against — `GLIBC_2.34`,
+`GLIBCXX_3.4.26` (Ubuntu 22.04 / GCC 9 and newer). Building on an older machine
+lowers that floor.
+
+Notes for whoever receives it:
+
+- The file needs the execute bit (`chmod +x`), and running it needs FUSE; without
+  it, `./zvuk-….AppImage --appimage-extract-and-run song.mp3` works instead.
+- Nothing is installed and nothing is registered: no `.desktop` file is copied, no
+  MIME association is made. Desktop integration is entirely opt-in and happens only
+  if a *separate* tool does it — AppImageLauncher (which asks "Run once" or
+  "Integrate"), an `appimaged` daemon, or the user copying the `.desktop` out of the
+  image by hand. `APPIMAGELAUNCHER_DISABLE=1` opts out of the first.
+- The `.desktop` file (`Exec=%k %f`, `MimeType=audio/x-wav;audio/mpeg;`) is only what
+  those opt-in tools read, so `.wav`/`.mp3` can open with the app *if* the user asks
+  for that. `zvuk.desktop` is also sitting in the unpacked image for anyone who wants
+  to install it manually.
+- The app writes exactly one file: `~/.config/zvuk/settings.json`.
+
+## Controls
+
+Press **F1** in the app for the in-window list.  The table is the exact behaviour,
+including the details that used to differ between builds.
+
+| Key / mouse | Action |
+|---|---|
+| `Space` | Play / pause |
+| `Left click` | Seek to that position |
+| `R` | Reset to the loop-in point if one is set, otherwise to the start |
+| `0` / `Num 0` | Reset speed to 1.00× and pitch to 0 semitones |
+| `Mouse wheel` | Zoom in / out around the cursor |
+| `Middle drag` | Pan the timeline |
+| `+` / `-` | Speed ±3 percentage points from 1.00× (clamped to 0.25×–4.00×) |
+| `Ctrl` + `+` / `-` | Pitch ±1 semitone (clamped to ±24) |
+| `Ctrl` + `Shift` + `+` / `-` | Fine pitch, ±10 cents |
+| `I` / `O` | Loop-in / loop-out at the playhead |
+| `P` | Clear loop points |
+| `F1` | Toggle the help overlay (moved here from `H`) |
+| `S` | Toggle the settings panel (per-file speed/pitch saving) |
+| `PageUp` / `PageDown` | Window scale ×1.10 / ÷1.10 |
+| `Esc` | Close the settings panel if it is open, otherwise quit (`Esc` also quits while the help overlay is open) |
+
+**Speed steps** — each `+` or `-` moves by a fixed 0.03 measured from 1.00×, not
+by 3% of whatever the speed currently is:
+
+```
++ : 1.00  1.03  1.06  1.09 ... 3.94  3.97  4.00  4.00 ...
+- : 1.00  0.97  0.94  0.91 ... 0.28  0.25  0.25 ...
+```
+
+So 100 `+` presses reach 4.00× from the start, and pressing `-` the same number
+of times lands back on exactly 1.00× (no drift, because the value is snapped to
+that grid on every press).
+
+**Speed / pitch reset** — `0` (main row) or numpad `0` puts the speed back to
+1.00× and the pitch back to 0 semitones from wherever the two ladders currently
+are, and the `+` / `-` ladders then continue from 1.00×. The implementation is
+`Player::reset_speed_pitch()`.
+
+**Reset semantics** — where `R` and a replay after the end land:
+
+* `R` jumps to the loop-in point set by `I`, or to the start when none is set.
+* Pressing `Space` once playback has run off the end of the file resumes at that
+  same point: the loop-in point if one is set, otherwise 0.
+* `P` clears both points, so resets go back to 0 again.
+* Auto-looping still needs both `I` and `O`. With only `I` set, playback stops at
+  the end of the file — but the next `Space` restarts from the loop-in point.
+
+## Saved speed and pitch
+
+Press `S` (or the **Settings** button in the bottom-right panel) for a small panel
+with two toggles — **Save speed** and **Save pitch** — a **Reset all saved speeds
+and pitches** button, and the values remembered for the file that is open.
+
+* The store is one JSON file: `~/.config/zvuk/settings.json` (`$XDG_CONFIG_HOME`
+  is honoured, `--settings-path <file>` redirects it).
+* Each file is keyed by its **name**, not its full path, so the same song found in
+  another folder keeps its speed and pitch.
+* A speed or pitch change is written immediately when the matching toggle is on.
+  Turning a toggle on stores the value you are using right now; turning it off
+  stops saving but leaves the old number in the file until `0` or the reset button
+  clears it.
+* On open, a stored value is applied only if its toggle is on, and the `+` / `-`
+  ladders continue from it.
+* Speed saving is **off** by default, pitch saving is **on** (speed is the easier
+  one to change by accident while listening).
+* The reset button wipes every stored speed and pitch but leaves the two toggles
+  alone. Nothing is deleted when the settings file simply does not exist yet, and
+  a corrupt file is treated as an empty store rather than an error.
+
+`src/settings.{h,cpp}` is the whole feature: a small hand-written JSON
+reader/writer (no JSON dependency), the `Settings` class, and an atomic save (write
+`settings.json.tmp`, then rename). `tests/storecheck.sh` writes a fixture with that
+writer and reads it back, which is what keeps the two sides of the file in agreement.
+
+## Fonts
+
+Looks for Consolas-style monospace fonts and falls back to DejaVu Sans
+Mono, Liberation Mono, FreeMono, Noto Sans Mono. Override with
+`WAVEFORM_FONT=/path/to.ttf` and `WAVEFORM_FONT_BOLD=/path/to.ttf`.
+
+## Command line
+
+```
+zvuk <audio file> [--no-audio] [--settings-path <file>]
+```
+
+With no file argument it looks for `sample.mp3`, `audio.mp3`, `test.mp3`,
+`sample.wav`, `audio.wav`, `test.wav` in the current directory.
+Audio is decoded once into memory as interleaved float at the file's own sample
+rate and channel count (stereo stays stereo; a file with more than two channels
+is folded to stereo), and the output device is opened at that rate and that
+channel count.
+
+Extra flags used for automated testing, harmless to leave in:
+
+- `--no-audio` — no output device; an internal silent pump consumes audio at
+  the sample rate so playback timing is still faithful.
+- `--autoexit <seconds>` — quit after N seconds.
+- `--dump-frame <file.bmp>` / `--dump-help <file.bmp>` / `--dump-settings
+  <file.bmp>` — save one rendered frame to disk (with the help overlay, or with
+  the settings panel open, for the last two). A `.png` name still writes a BMP.
+- `--settings-path <file>` — use this settings file instead of
+  `~/.config/zvuk/settings.json`. The test scripts use it so they never touch the
+  real config.
+
+Those make headless runs possible, which is handy over SSH or for screenshots:
+
+```bash
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/zvuk song.wav \
+    --dump-frame frame.bmp --autoexit 2
+```
+
+## Layout
+
+| File | Role |
+|---|---|
+| `src/main.cpp` | argument parsing, default file candidates |
+| `src/appinfo.h` | the app name (`kAppName`), shared by the window title and the CMake target name |
+| `src/decoder.{h,cpp}` | WAV/MP3 → interleaved float frames plus a channel count; peak-normalised with headroom, more than two channels folded to stereo (dr_wav, minimp3) |
+| `src/stretcher.{h,cpp}` | Rubber Band real-time C API wrapper: one planar buffer per channel |
+| `src/player.{h,cpp}` | feeder thread, output chunk queue, miniaudio device / pump fallback, speed-pitch-loop-seek state, settings auto-save |
+| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, reset |
+| `src/waveform.{h,cpp}` | per-pixel min/max sample buckets for the visible window |
+| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays |
+| `src/vendor_impl.cpp` | defines the `MINIAUDIO_IMPLEMENTATION` / `MINIMP3_IMPLEMENTATION` / `DR_WAV_IMPLEMENTATION` macros exactly once |
+| `build.sh` | configure + build (and optionally install / test / clean); every path is derived from its own location |
+| `deps.sh` | answers "which dependency prefix should we build against?" (env, `deps.txt`, or an existing cmake cache) |
+| `bundle_libs.sh` | post-build step that copies prefix-provided `.so` files (and what they need) into `build/lib` |
+| `appimage.sh` | packs the install output into one distributable `.AppImage` and smoke-tests it |
+| `appimage/` | the AppDir assets `appimage.sh` fills in: `AppRun`, `.desktop`, metainfo, icon |
+| `vendor/` | single-header third-party libraries |
+
+Thread model: the **feeder thread** owns all Rubber
+Band calls and pushes `Chunk{data, speed_used, offset}` into the queue; the
+**miniaudio callback** (or the fallback pump thread) only consumes from the
+queue under a mutex. Seek and loop-back set `seek_pending_`, clear the queue and
+reset the stretcher, so they are heard on the next chunk as well.
+
+## Licence
+
+Zvuk is copyright (c) 2026 Ivan Arsic, GPL-2.0-or-later (see `LICENSE` at the
+repository root); every source file in `src/`, `tests/`, the build scripts and the
+four Markdown documents carries an `SPDX-License-Identifier` line naming it.
+`THIRD_PARTY.md` lists the libraries it links and what each one is under.
+
+The version is not an arbitrary preference: Rubber Band is GPL-2.0-or-later and
+`CMakeLists.txt` makes it a build requirement, so anything distributed here - an
+AppImage included - is a combined work that must be conveyed under those terms.
+Its "or later" clause is also what makes GPL-2.0-or-later legal to combine with
+in the first place.
+
+The four single-header libraries in `vendor/` are public-domain (dr_wav and
+miniaudio additionally offer MIT-0) and are shipped unmodified, with their own
+notices intact.

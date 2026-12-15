@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Ivan Arsic -->
+<!-- Template for usr/share/metainfo/<slug>.appdata.xml; appimage.sh fills in
+     @APP_NAME@ and @APP_SLUG@.  AppStream metadata is what turns "integrate this
+     AppImage" into a normal entry in a software catalog.  It is optional:
+     appimage.sh passes -n to appimagetool if this file is missing. -->
+<component type="desktop-application">
+  <id>@APP_SLUG@</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-2.0-or-later</project_license>
+  <name>@APP_NAME@</name>
+  <summary>Play audio files at an adjustable speed and pitch</summary>
+  <description>
+    <p>
+      @APP_NAME@ shows an audio file as a waveform and plays it through the
+      Rubber Band time-stretcher, so a speed change from 0.25x to 4x (in 3%
+      steps) keeps the pitch, and a pitch change in semitones keeps the length.
+      Both become audible within a few tens of milliseconds.
+    </p>
+    <p>
+      Left click seeks, the middle button pans, the wheel zooms, and a Settings
+      panel decides whether speed and pitch are remembered for each file name.
+    </p>
+  </description>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+  </categories>
+  <keywords>
+    <keyword>audio</keyword>
+    <keyword>waveform</keyword>
+    <keyword>player</keyword>
+    <keyword>speed</keyword>
+    <keyword>pitch</keyword>
+  </keywords>
+  <launchable type="desktop-id">@APP_SLUG@.desktop</launchable>
+</component>

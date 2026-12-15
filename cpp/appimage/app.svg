@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Ivan Arsic -->
+  <!-- Zvuk: a waveform inside a rounded tile. The bars are the same kind of
+       min/max waveform the window draws, so the icon shows what the app shows. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b2130"/>
+      <stop offset="1" stop-color="#12161f"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#67e8f9"/>
+      <stop offset="0.55" stop-color="#7dd3fc"/>
+      <stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#tile)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="51.5" fill="none" stroke="#2c3548" stroke-width="3"/>
+  <g fill="url(#wave)">
+      <rect x="35.7" y="60.5" width="5.6" height="134.9" rx="2.8"/>
+      <rect x="44.7" y="56.4" width="5.6" height="143.3" rx="2.8"/>
+      <rect x="53.6" y="63.9" width="5.6" height="128.3" rx="2.8"/>
+      <rect x="62.6" y="76.7" width="5.6" height="102.6" rx="2.8"/>
+      <rect x="71.5" y="86.1" width="5.6" height="83.8" rx="2.8"/>
+      <rect x="80.5" y="87.2" width="5.6" height="81.6" rx="2.8"/>
+      <rect x="89.4" y="82.1" width="5.6" height="91.9" rx="2.8"/>
+      <rect x="98.4" y="78.2" width="5.6" height="99.6" rx="2.8"/>
+      <rect x="107.3" y="82.6" width="5.6" height="90.7" rx="2.8"/>
+      <rect x="116.3" y="96.5" width="5.6" height="63.0" rx="2.8"/>
+      <rect x="125.2" y="113.5" width="5.6" height="29.1" rx="2.8"/>
+      <rect x="134.2" y="116.7" width="5.6" height="22.6" rx="2.8"/>
+      <rect x="143.1" y="116.7" width="5.6" height="22.6" rx="2.8"/>
+      <rect x="152.1" y="102.8" width="5.6" height="50.3" rx="2.8"/>
+      <rect x="161.0" y="80.7" width="5.6" height="94.5" rx="2.8"/>
+      <rect x="170.0" y="64.6" width="5.6" height="126.8" rx="2.8"/>
+      <rect x="178.9" y="61.3" width="5.6" height="133.5" rx="2.8"/>
+      <rect x="187.9" y="69.7" width="5.6" height="116.7" rx="2.8"/>
+      <rect x="196.8" y="81.9" width="5.6" height="92.2" rx="2.8"/>
+      <rect x="205.8" y="88.9" width="5.6" height="78.2" rx="2.8"/>
+      <rect x="214.7" y="86.5" width="5.6" height="82.9" rx="2.8"/>
+  </g>
+</svg>

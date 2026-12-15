@@ -1,0 +1,21 @@
+# build trees, bundled libraries and test scratch space
+cpp/build/
+cpp/dist/
+cpp/tests/bin/
+cpp/tests/build/
+cpp/tests/tmp/
+cpp/tests/build-asan/
+
+# AppImage staging directory, the downloaded appimagetool/mksquashfs, and the
+# single-file builds they produce (cpp/appimage.sh)
+cpp/appdir/
+cpp/tools/
+*.AppImage
+
+# machine-specific: the dependency prefix this machine builds against (see
+# cpp/deps.sh).  Written by "sh cpp/build.sh --prefix <path>".
+cpp/deps.txt
+
+# generated screenshots and run logs
+*.bmp
+*.log

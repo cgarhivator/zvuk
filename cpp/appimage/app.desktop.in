@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: 2026 Ivan Arsic
+# Template for the .desktop file inside the AppDir; cpp/appimage.sh fills in
+# @APP_NAME@, @APP_SLUG@ and @VERSION@ (the names come from src/appinfo.h, the
+# same line CMakeLists.txt reads).
+#
+# %k is the AppImage itself and %f the file a file manager asks it to open, so
+# this one entry both "run the app" and "open with..." work.  Nothing here
+# registers anything: a .desktop inside an AppImage is only read by whatever
+# integrates AppImages (AppImageLauncher, appimaged) or by a desktop file
+# extractor.  Delete it from the AppDir and the AppImage still runs.
+[Desktop Entry]
+Type=Application
+Name=@APP_NAME@
+GenericName=Audio waveform player
+Comment=Play audio at an adjustable speed and pitch, with a waveform view
+Exec=%k %f
+Icon=@APP_SLUG@
+Terminal=false
+StartupNotify=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/x-wav;audio/mpeg;
+X-AppImage-Id=@APP_SLUG@
+X-AppImage-Version=@VERSION@

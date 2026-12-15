@@ -1,0 +1,32 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Ivan Arsic -->
+
+# Zvuk
+
+A waveform player that changes speed and pitch while you listen.  The whole file
+is drawn as a waveform, clicking it seeks, `+`/`-` change speed and `Ctrl`+`+`/`-`
+change pitch, `S` opens Settings, **F1** lists the keys.  Speed goes from 0.25x to
+4x in 3% steps and keeps the pitch; pitch goes in semitones and keeps the length.
+Both are heard within tens of milliseconds, because the Rubber Band time-stretcher
+is driven in real time rather than as an offline render.  `.wav` and `.mp3`, mono
+or stereo.
+
+```bash
+sh cpp/build.sh --install          # cpp/dist/bin/zvuk
+sh cpp/appimage.sh                # cpp/dist/zvuk-<version>-x86_64.AppImage
+./cpp/dist/zvuk-v0.3-x86_64.AppImage song.mp3
+```
+
+- **[cpp/README.md](cpp/README.md)** - building, dependencies, controls, the
+  saved-per-file settings, how the AppImage is put together, and the source layout.
+- **[cpp/tests/run.sh](cpp/tests/run.sh)** - the test harnesses (`sh cpp/tests/run.sh --asan`).
+- **[LICENSE](LICENSE)** - GPL-2.0-or-later.
+- **[THIRD_PARTY.md](THIRD_PARTY.md)** - what the app links and why that fixes the licence.
+
+There is no install step and no config daemon: settings live in
+`~/.config/zvuk/settings.json`, and desktop entries are only created by the
+AppImage's own "integrate" action.
+
+Copyright (C) 2026 Ivan Arsic.  Zvuk is free software under GPL-2.0-or-later,
+with absolutely no warranty.  The seven audio files under `cpp/tests/data/` are
+synthesised test tones, not recordings.

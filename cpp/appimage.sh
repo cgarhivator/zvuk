@@ -1,0 +1,256 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: 2026 Ivan Arsic
+# Build a single-file, distributable AppImage of the app:
+#
+#   sh cpp/appimage.sh                 # cpp/dist/zvuk-<version>-x86_64.AppImage
+#
+# Everything is relative to this script's own directory, so it works from any
+# checkout location (same idea as cpp/build.sh and cpp/deps.sh).
+#
+# What it does:
+#   1. builds (if cpp/build/<app> is missing) and installs into a staging
+#      AppDir:  appdir/usr/bin/<app> + appdir/usr/lib/*.so
+#      The installed binary's RUNPATH is $ORIGIN/../lib, which is exactly this
+#      layout, so the bundled libraries are found inside the image with no
+#      patching and no absolute paths.
+#   2. adds the pieces an AppImage needs around it: AppRun, <app>.desktop,
+#      <app>.svg (plus hicolor PNG sizes), metainfo, and the licence texts in
+#      usr/share/licenses/<app>/ (the image ships GPL libraries, so it must ship
+#      their licence too).
+#   3. runs appimagetool, which squashes the AppDir into one self-mounting file.
+#   4. extracts the result and runs the app headless out of it, to prove the
+#      bundle is complete.
+#
+# Bundling scope: the libraries that come from WF_DEPS_PREFIX (SDL2, SDL2_ttf,
+# Rubber Band, and what they need: libsamplerate, libfftw3).  Libraries only the
+# distribution has - libc, libstdc++, libX11, libasound, libpulse - are left to
+# the target machine, like every other SDL2 AppImage does.  The result therefore
+# runs on the same family of distros it was built on (see README, "Distribution").
+#
+# Environment:
+#   VERSION=<v>     embedded in the file name and X-AppImage-Version.  The default
+#                   is git describe --always --dirty: an annotated tag when the
+#                   commit being built has one (zvuk-v0.2-x86_64.AppImage), else
+#                   the short commit hash, plus -dirty for an untidy tree.
+#   OUT_DIR=<dir>   where the .AppImage lands (default cpp/dist)
+#   APPDIR=<dir>    staging AppDir (default cpp/appdir)
+#   APPIMAGETOOL=<path>  an appimagetool to use instead of cpp/tools/appimagetool
+#   ARCH=<arch>     defaults to x86_64
+#   VERIFY=0        skip the extract-and-run smoke test
+#
+# appimagetool is not in the repository (cpp/tools/ is gitignored).  If it is
+# missing this script downloads the static build from the AppImage project's
+# releases into cpp/tools/ once; set APPIMAGETOOL=/usr/bin/appimagetool to use a
+# distro package instead, or NO_DOWNLOAD=1 to refuse downloading.
+set -eu
+
+CPP=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$CPP/.." && pwd)
+TEMPLATE_DIR=$CPP/appimage
+BUILD=${BUILD:-$CPP/build}
+APPDIR=${APPDIR:-$CPP/appdir}
+OUT_DIR=${OUT_DIR:-$CPP/dist}
+TOOLS_DIR=$CPP/tools
+ARCH=${ARCH:-x86_64}
+VERIFY=${VERIFY:-1}
+NO_DOWNLOAD=${NO_DOWNLOAD:-0}
+
+if [ ! -d "$TEMPLATE_DIR" ]; then
+    echo "missing $TEMPLATE_DIR (the AppDir templates)" >&2
+    exit 1
+fi
+
+# The app name, read the same way cpp/CMakeLists.txt reads it.
+APP_NAME=$(sed -n 's/.*kAppName[^"]*"\([^"]*\)".*/\1/p' "$CPP/src/appinfo.h")
+if [ -z "$APP_NAME" ]; then
+    echo "could not read kAppName from $CPP/src/appinfo.h" >&2
+    exit 1
+fi
+APP_SLUG=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
+APP_BIN=$APP_SLUG
+
+VERSION=${VERSION:-}
+if [ -z "$VERSION" ]; then
+    VERSION=$(git -C "$CPP" describe --always --dirty 2>/dev/null || echo 0.0.0)
+fi
+
+VERSIONED_NAME=$APP_SLUG-$VERSION-$ARCH.AppImage
+OUT_FILE=$OUT_DIR/$VERSIONED_NAME
+
+fill_template() {
+    # fill_template <template> <output>
+    sed -e "s|@APP_NAME@|$APP_NAME|g" \
+        -e "s|@APP_SLUG@|$APP_SLUG|g" \
+        -e "s|@VERSION@|$VERSION|g" \
+        "$1" > "$2"
+}
+
+rasterize() {
+    # rasterize <svg> <pixels> <png>   (any one of three renderers will do)
+    if command -v rsvg-convert >/dev/null 2>&1; then
+        rsvg-convert -w "$2" -h "$2" -o "$3" "$1"
+    elif command -v inkscape >/dev/null 2>&1; then
+        inkscape -w "$2" -h "$2" "$1" -o "$3" 2>/dev/null
+    elif command -v convert >/dev/null 2>&1; then
+        convert -background none -density "$2" "$1" "$3"
+    else
+        return 1
+    fi
+}
+
+# ---------------------------------------------------------------- 1. the build
+if [ ! -x "$BUILD/$APP_BIN" ]; then
+    echo "no $BUILD/$APP_BIN; building first"
+    sh "$CPP/build.sh"
+fi
+
+echo "staging $APPDIR"
+rm -rf "$APPDIR"
+cmake --install "$BUILD" --prefix "$APPDIR/usr"
+
+if [ ! -x "$APPDIR/usr/bin/$APP_BIN" ]; then
+    echo "install produced no usr/bin/$APP_BIN" >&2
+    exit 1
+fi
+
+# ------------------------------------------------- 2. the AppImage surroundings
+fill_template "$TEMPLATE_DIR/AppRun.in" "$APPDIR/AppRun"
+chmod 755 "$APPDIR/AppRun"
+
+fill_template "$TEMPLATE_DIR/app.desktop.in" "$APPDIR/$APP_SLUG.desktop"
+
+# The icon in the AppDir root is what an AppImage exposes; the hicolor tree is
+# what a desktop environment uses once the AppImage is integrated.
+cp "$TEMPLATE_DIR/app.svg" "$APPDIR/$APP_SLUG.svg"
+mkdir -p "$APPDIR/usr/share/icons/hicolor/scalable/apps"
+cp "$TEMPLATE_DIR/app.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/$APP_SLUG.svg"
+
+if rasterize "$TEMPLATE_DIR/app.svg" 128 "$APPDIR/.DirIcon"; then
+    for size in 16 32 48 64 128 256; do
+        dir=$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps
+        mkdir -p "$dir"
+        rasterize "$TEMPLATE_DIR/app.svg" "$size" "$dir/$APP_SLUG.png" || break
+    done
+    # a root-level PNG as well: some tools look for a bitmap next to the SVG
+    rasterize "$TEMPLATE_DIR/app.svg" 256 "$APPDIR/$APP_SLUG.png" || true
+else
+    cp "$TEMPLATE_DIR/app.svg" "$APPDIR/.DirIcon"
+    echo "note: no SVG renderer found (rsvg-convert, inkscape or convert);" >&2
+    echo "      the AppImage carries the vector icon only." >&2
+fi
+
+if [ -f "$TEMPLATE_DIR/app.appdata.xml.in" ]; then
+    mkdir -p "$APPDIR/usr/share/metainfo"
+    fill_template "$TEMPLATE_DIR/app.appdata.xml.in" \
+        "$APPDIR/usr/share/metainfo/$APP_SLUG.appdata.xml"
+fi
+
+# The licence travels with the binary.  The image redistributes GPL shared
+# libraries (Rubber Band and libfftw3), and GPL requires the licence text to go
+# with the object code, so this is not decoration: an AppImage without it would
+# be a conveyance without terms.  usr/share/licenses/<slug>/ is where distros
+# and users look for it.
+LICENSE_DIR=$APPDIR/usr/share/licenses/$APP_SLUG
+for doc in LICENSE THIRD_PARTY.md; do
+    if [ ! -f "$ROOT/$doc" ]; then
+        echo "missing $ROOT/$doc - the AppImage cannot be built without the licence" >&2
+        exit 1
+    fi
+    mkdir -p "$LICENSE_DIR"
+    cp "$ROOT/$doc" "$LICENSE_DIR/$doc"
+done
+
+# -n: skip appimagetool's AppStream check.  It runs appstreamcli and treats
+# every warning as a failure, and the metainfo above is deliberately minimal -
+# there is no domain to build a reverse-DNS component id from and no homepage
+# URL to point at.  The file is packaged either way, and integration tools read
+# it.  Give app.appdata.xml.in an rDNS <id>, a <url type="homepage"> and a
+# <releases> entry and set APPCHECK=1 to have it validated instead.
+APPSTREAM_ARG=-n
+if [ "${APPCHECK:-0}" = 1 ]; then
+    APPSTREAM_ARG=""
+fi
+
+chmod -R a+rX "$APPDIR"
+chmod 755 "$APPDIR/AppRun"
+
+# --------------------------------------------------------- 3. squash it into one
+find_tool() {
+    if [ -n "${APPIMAGETOOL:-}" ]; then
+        printf '%s' "$APPIMAGETOOL"
+        return
+    fi
+    if [ -x "$TOOLS_DIR/appimagetool" ]; then
+        printf '%s' "$TOOLS_DIR/appimagetool"
+        return
+    fi
+    found=$(command -v appimagetool || true)
+    if [ -n "$found" ]; then
+        printf '%s' "$found"
+        return
+    fi
+    if [ "$NO_DOWNLOAD" = 1 ]; then
+        return 1
+    fi
+    echo "appimagetool not found; downloading the static build into $TOOLS_DIR" >&2
+    mkdir -p "$TOOLS_DIR"
+    url=https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$ARCH.AppImage
+    if command -v curl >/dev/null 2>&1; then
+        curl -sSL -o "$TOOLS_DIR/appimagetool-$ARCH.AppImage" "$url"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$TOOLS_DIR/appimagetool-$ARCH.AppImage" "$url"
+    else
+        return 1
+    fi
+    chmod 755 "$TOOLS_DIR/appimagetool-$ARCH.AppImage"
+    ( cd "$TOOLS_DIR" && rm -rf squashfs-root && \
+      "./appimagetool-$ARCH.AppImage" --appimage-extract >/dev/null )
+    mv "$TOOLS_DIR/squashfs-root/usr/bin/appimagetool" "$TOOLS_DIR/appimagetool"
+    # mksquashfs too: appimagetool needs one, and the bundled copy travels with
+    # the download instead of depending on the host having squashfs-tools.
+    if [ -x "$TOOLS_DIR/squashfs-root/usr/bin/mksquashfs" ]; then
+        mv "$TOOLS_DIR/squashfs-root/usr/bin/mksquashfs" "$TOOLS_DIR/mksquashfs"
+    fi
+    rm -rf "$TOOLS_DIR/squashfs-root"
+    printf '%s' "$TOOLS_DIR/appimagetool"
+}
+
+TOOL=$(find_tool) || {
+    echo "no appimagetool available.  Install it (apt install appimagetool), or" >&2
+    echo "point APPIMAGETOOL at one, or unset NO_DOWNLOAD so this script can" >&2
+    echo "fetch the static build from github.com/AppImage/appimagetool." >&2
+    exit 1
+}
+
+mkdir -p "$OUT_DIR"
+echo "packing $OUT_FILE"
+# PATH is extended so the downloaded mksquashfs (if any) is the one used.
+PATH=$TOOLS_DIR:$PATH ARCH=$ARCH "$TOOL" -v $APPSTREAM_ARG "$APPDIR" "$OUT_FILE"
+
+chmod a+rX "$OUT_FILE"
+
+# ------------------------------------------------------ 4. prove the bundle runs
+if [ "$VERIFY" = 1 ]; then
+    probe=$CPP/tests/data/test.wav
+    if [ ! -f "$probe" ]; then
+        echo "note: no $probe to smoke-test with; skipping the run check" >&2
+    # The dummy drivers keep the check headless on a machine that has a screen
+    # (no window pops up) and working on one that has neither screen nor sound.
+    elif SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+         APPIMAGE_EXTRACT_AND_RUN=1 "$OUT_FILE" "$probe" --no-audio --autoexit 1; then
+        echo "smoke test passed (the AppImage ran itself)"
+    else
+        # No FUSE on this machine: fall back to unpacking the image and running
+        # the AppRun out of the unpacked tree, which is the same file layout.
+        echo "extract-and-run failed; unpacking and running AppRun instead" >&2
+        tmp=$(mktemp -d "${TMPDIR:-/tmp}/zvuk-appimage-XXXXXX")
+        trap 'rm -rf "$tmp"' EXIT INT TERM
+        ( cd "$tmp" && "$OUT_FILE" --appimage-extract >/dev/null )
+        SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+            "$tmp/squashfs-root/AppRun" "$probe" --no-audio --autoexit 1
+        echo "smoke test passed (unpacked AppRun)"
+    fi
+fi
+
+printf '%s (%s bytes)\n' "$OUT_FILE" "$(wc -c < "$OUT_FILE" | tr -d ' ')"
