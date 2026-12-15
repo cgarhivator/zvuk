@@ -76,6 +76,7 @@ add_executable(${APP_TARGET}
     src/stretcher.cpp
     src/player.cpp
     src/settings.cpp
+    src/filepicker.cpp
     src/ui.cpp
     src/vendor_impl.cpp
 )
