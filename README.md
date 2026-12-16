@@ -3,6 +3,17 @@
 
 # Zvuk
 
+Zvuk is an audio player designed to help musicians practice alongside audio tracks.
+
+Main features:
+
+Speed control – Speed up or slow down playback.
+Pitch control – Shift pitch up or down in semitones or cents.
+Looping – Mark a specific segment of a track and repeat it continuously.
+Practice mode – Combine looping with automatic speed increases after each repetition.
+
+More details below.
+
 A waveform player that changes speed and pitch while you listen.  The whole file
 is drawn as a waveform, clicking it seeks, `+`/`-` change speed and `Ctrl`+`+`/`-`
 change pitch, `S` opens Settings, **F1** lists the keys.  Speed goes from 0.25x to
