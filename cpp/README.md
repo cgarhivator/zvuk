@@ -22,7 +22,9 @@ window says so instead of failing.
 **The name lives in one line.** `src/appinfo.h` defines `kAppName = "Zvuk"`: the
 window title is `Zvuk - <file>`, and `CMakeLists.txt` reads that same constant to
 name the executable (lower-cased, so `zvuk`). Change it, re-run cmake, and both
-follow.
+follow.  The same header holds `kAppVersion`, the version the window prints as a
+small `Zvuk v0.6` label above its `Press F1 for help` hint; bump it in the commit
+you tag, and `appimage.sh` checks the two agree.
 
 ## Why speed/pitch changes are fast
 
@@ -197,8 +199,11 @@ last part is the architecture (`ARCH`), and the shape
 `<name>-<version>-<arch>.AppImage` is the AppImage naming convention; the same
 version string lands in `X-AppImage-Version` inside the desktop file, which is how
 AppImageLauncher and AppImageUpdate tell a new release apart from a second copy of
-the same one. `appimage.sh` never deletes earlier builds, so a superseded
-`.AppImage` in `cpp/dist` is yours to remove.
+the same one.  The script also compares that name with `kAppVersion` in
+`src/appinfo.h` - what the window itself prints - and says so out loud when they
+disagree, which is what happens while the commit being built is untagged: the file
+is `zvuk-1a67f45`, the window says `Zvuk v0.6`. `appimage.sh` never deletes earlier
+builds, so a superseded `.AppImage` in `cpp/dist` is yours to remove.
 
 The layout inside the image is `usr/bin/zvuk` + `usr/lib/*.so` +
 `usr/share/licenses/zvuk/`, which is exactly what the installed

@@ -934,6 +934,22 @@ void Ui::draw() {
             SDL_RenderCopy(renderer_, help_tex, nullptr, &dst);
         }
 
+        // The app name and version, one line above the hint and lined up with its
+        // right edge.  The regular font keeps it behind the bold hint, and it is
+        // shorter than the hint, so it can only ever sit over the hint's own band -
+        // never over a button, however narrow the window gets.
+        SDL_Texture* version_tex = text(font_, std::string(kAppName) + " v" + kAppVersion,
+                                        rgb(150, 160, 175));
+        int vw = 0, vh = 0;
+        if (version_tex)
+            SDL_QueryTexture(version_tex, nullptr, nullptr, &vw, &vh);
+        if (vh == 0)
+            vh = hh;
+        if (version_tex) {
+            SDL_Rect dst{width_ - vw - margin, y_text - vh - 4, vw, vh};
+            SDL_RenderCopy(renderer_, version_tex, nullptr, &dst);
+        }
+
         // The same padding and gap for all three buttons.
         const int pad_x = 10, pad_y = 5, gap = 24;
         SDL_Rect* out[3] = {&settings_button_, &practice_button_, &load_button_};

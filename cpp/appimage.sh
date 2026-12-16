@@ -34,7 +34,9 @@
 #   VERSION=<v>     embedded in the file name and X-AppImage-Version.  The default
 #                   is git describe --always --dirty: an annotated tag when the
 #                   commit being built has one (zvuk-v0.2-x86_64.AppImage), else
-#                   the short commit hash, plus -dirty for an untidy tree.
+#                   the short commit hash, plus -dirty for an untidy tree.  Either
+#                   way it is compared with kAppVersion in src/appinfo.h - what the
+#                   window prints - and a mismatch is reported.
 #   OUT_DIR=<dir>   where the .AppImage lands (default cpp/dist)
 #   APPDIR=<dir>    staging AppDir (default cpp/appdir)
 #   APPIMAGETOOL=<path>  an appimagetool to use instead of cpp/tools/appimagetool
@@ -72,9 +74,21 @@ fi
 APP_SLUG=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
 APP_BIN=$APP_SLUG
 
+# The version the window prints, from the same header.  Builds are named after
+# git describe, so an untagged tree gets a name the window will not agree with;
+# say so out loud rather than let the two drift apart silently.
+APP_VERSION=$(sed -n 's/.*kAppVersion[^"]*"\([^"]*\)".*/\1/p' "$CPP/src/appinfo.h")
+if [ -z "$APP_VERSION" ]; then
+    echo "could not read kAppVersion from $CPP/src/appinfo.h" >&2
+    exit 1
+fi
+
 VERSION=${VERSION:-}
 if [ -z "$VERSION" ]; then
-    VERSION=$(git -C "$CPP" describe --always --dirty 2>/dev/null || echo 0.0.0)
+    VERSION=$(git -C "$CPP" describe --always --dirty 2>/dev/null || echo "v$APP_VERSION")
+fi
+if [ "$VERSION" != "v$APP_VERSION" ]; then
+    echo "note: this build is named $VERSION, the window will print '$APP_NAME v$APP_VERSION'"
 fi
 
 VERSIONED_NAME=$APP_SLUG-$VERSION-$ARCH.AppImage
