@@ -18,7 +18,12 @@
 #include "settings.h"
 #include "waveform.h"
 
-inline constexpr int kBottomPanelHeight = 110;
+// The strip at the bottom of the window: five lines of readouts on the left, the
+// buttons and the help hint on the right.  Five lines of 21px text at a 22px
+// pitch, starting 12px below the divider, need 121px; the buttons sit 12px above
+// the bottom edge and are 31px tall, so the panel has to be a little taller than
+// either column on its own.
+inline constexpr int kBottomPanelHeight = 132;
 
 // The window size a display of this shape gets: 75% of its width and 50% of its
 // height, never below the 600x400 the panel needs and never past the display
@@ -65,15 +70,20 @@ HelpLayout help_layout_for(int window_w, int window_h, int rows,
 // hint to be drawn at the width its own text measures.  The offsets are from the
 // box's left edge; `hint_room` is what the box leaves for a hint, which is less
 // than the hint wants only when the window itself is too small for the panel.
+// `controls_x` is where a row's [-] [+] boxes start: it sits between the value
+// and the hint, and with `controls_w` of zero the panel is the three columns it
+// used to be.
 struct SettingsColumns {
     SDL_Rect box;
     int label_x = 0;
     int value_x = 0;
+    int controls_x = 0;
     int hint_x = 0;
     int hint_room = 0;
 };
 SettingsColumns settings_columns_for(int window_w, int window_h, int natural_h,
-                                     int label_w, int value_w, int hint_w);
+                                     int label_w, int value_w, int hint_w,
+                                     int controls_w = 0);
 
 class Ui {
 public:
@@ -125,12 +135,28 @@ public:
             bool show_help = false, bool show_settings = false);
 
     // Read-only view of what draw() laid out, for the headless UI tests: the
-    // modal state, the bottom-panel Settings button, and the settings rows in
-    // draw order (save speed, save pitch, remember window, reset all).
+    // modal state, the bottom-panel buttons, and the settings rows in draw order
+    // (save speed, save pitch, remember window, the three numbers, reset all).
+    // The rows of the settings overlay, in the order draw_settings_overlay() lays
+    // them out: three switches, then the three numbers, then the reset button.
+    enum Row {
+        kRowSpeed,
+        kRowPitch,
+        kRowRemember,
+        kRowSpeedStep,
+        kRowPracticeStep,
+        kRowPracticeMax,
+        kRowReset,
+    };
     bool settings_open() const { return show_settings_; }
     bool help_open() const { return show_help_; }
     SDL_Rect settings_button() const { return settings_button_; }
     SDL_Rect open_button() const { return open_button_; }
+    SDL_Rect practice_button() const { return practice_button_; }
+    // Whether the bottom-panel button is lit, and which number the window shows
+    // next to PRACTICE: (0 when practice mode is off).
+    bool practice_mode() const { return practice_on_; }
+    int practice_rep() const;
     // Transient message shown in the waveform area (a failed open, a missing
     // file picker), or empty when nothing is being reported.
     std::string status_message() const;
@@ -141,6 +167,19 @@ public:
         std::vector<SDL_Rect> out;
         for (const HitRow& hit : hit_rows_)
             out.push_back(hit.rect);
+        return out;
+    }
+    // The [-] [+] boxes of the numeric settings rows, in draw order: each one
+    // belongs to `row` and moves it by `delta`.
+    struct Stepper {
+        SDL_Rect rect;
+        Row row;
+        int delta;
+    };
+    std::vector<Stepper> steppers() const {
+        std::vector<Stepper> out;
+        for (const HitStep& hit : hit_steps_)
+            out.push_back({hit.rect, hit.row, hit.delta});
         return out;
     }
 
@@ -205,16 +244,44 @@ private:
     bool show_settings_ = false;
 
     // Clickable areas, recorded by draw() and hit-tested by the event loop:
-    // the "Settings" button in the bottom panel and the rows of the settings
-    // overlay.
-    enum Row { kRowSpeed, kRowPitch, kRowRemember, kRowReset };
+    // the rows of the settings overlay, and the [-] [+] boxes under them.
     struct HitRow {
         SDL_Rect rect;
         Row row;
     };
+    struct HitStep {
+        SDL_Rect rect;
+        Row row;
+        int delta;
+    };
     SDL_Rect settings_button_{};
     SDL_Rect open_button_{};
+    SDL_Rect practice_button_{};
     std::vector<HitRow> hit_rows_;
+    std::vector<HitStep> hit_steps_;
+
+    // Practice mode lives in the Player; the button only asks for it and shows
+    // whether it was asked for, so it reads correctly before a file is loaded.
+    bool practice_on_ = false;
+    void toggle_practice();
+    void apply_practice_ramp();
+
+    // A number being typed in the settings panel: which row, and what has been
+    // typed so far.  `edit_row_` is -1 while nothing is being typed.
+    int edit_row_ = -1;
+    std::string edit_text_;
+    void begin_edit(Row row);
+    void commit_edit();
+    void cancel_edit();
+    void step_number(Row row, int delta);
+    // The bounds a typed number is clamped to, the value the row holds now, and
+    // the settings call that records a new one.
+    int row_min(Row row) const;
+    int row_max(Row row) const;
+    int row_value(Row row) const;
+    void set_row_value(Row row, int value);
+    // The percent one press of '+' or '-' moves the speed, from the settings.
+    double speed_step() const;
 
     // A short message in the waveform area: what went wrong with the last open,
     // or that no file picker exists.  It fades after `status_until_`.

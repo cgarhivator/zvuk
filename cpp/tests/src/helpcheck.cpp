@@ -44,7 +44,7 @@ int main() {
         return 1;
     }
 
-    const int rows = 17;          // the shortcuts the help overlay lists
+    const int rows = 18;          // the shortcuts the help overlay lists
     const int line_h = 21;        // one line of the 18 px font
     const int natural_one_w = 24 + 220 + 20 + 473 + 20;   // one column, natural gaps
     const int natural_two_w = 24 + 187 + 20 + 418 + 20 + 220 + 20 + 473 + 20;  // two columns
@@ -57,7 +57,7 @@ int main() {
         {1280, 720,  120, "the fallback window"},
         {1024, 768,  120, "a 1024x768 window"},
         {800, 600,   120, "a window dragged near its minimum"},
-        // The 600x400 minimum cannot show 17 shortcuts at their natural width in
+        // The 600x400 minimum cannot show 18 shortcuts at their natural width in
         // two columns; what it has left is what the descriptions get, and the
         // rest of a line clips.
         {600, 400,   20,  "the 600x400 minimum window"},
@@ -112,7 +112,7 @@ int main() {
         }
     }
 
-    // The default window on a real 1920x1440 screen: one column of 17 rows, at
+    // The default window on a real 1920x1440 screen: one column of 18 rows, at
     // the full natural width, because it fits.
     {
         HelpLayout lay = help_layout_for(1440, 720, rows, natural_columns(), line_h);
@@ -125,7 +125,7 @@ int main() {
                                              lay.box.h);
     }
 
-    // A window too short for 17 rows takes the second column.
+    // A window too short for 18 rows takes the second column.
     {
         HelpLayout lay = help_layout_for(1440, 540, rows, natural_columns(), line_h);
         check("short window uses two columns", lay.columns == 2);
@@ -135,7 +135,7 @@ int main() {
               lay.box.w == natural_two_w);
     }
 
-    // The smallest window cannot show all 17 shortcuts at their natural width: the
+    // The smallest window cannot show all 18 shortcuts at their natural width: the
     // gaps shrink to their floors and the descriptions then share what is left, so
     // the box is exactly as wide as the window allows and a long tail clips.
     {
@@ -149,21 +149,37 @@ int main() {
                                              lay.box.h <= 400 - 20);
     }
 
-    // The settings panel: its three rows are as wide as their hint text, and the
-    // panel only shrinks when the window cannot show it all.
+    // The settings panel: label, value, the [-] [+] column beside a number, and the
+    // hint, each as wide as its own text.  The panel only shrinks when the window
+    // cannot show it all.
     {
-        const int natural_h = 300;
-        SettingsColumns wide = settings_columns_for(1440, 720, natural_h, 176, 34, 319);
+        const int natural_h = 372;   // six rows, the note, the reset button, the footer
+        SettingsColumns wide =
+            settings_columns_for(1440, 720, natural_h, 165, 33, 187, 84);
         check("wide window shows the whole hint",
-              wide.hint_room >= 319 && wide.box.w == 30 + 176 + 25 + 34 + 25 + 319 + 20);
+              wide.hint_room >= 187 &&
+                  wide.box.w == 30 + 165 + 25 + 33 + 25 + 84 + 25 + 187 + 20);
         check("wide window keeps the panel natural height", wide.box.h == natural_h);
+        // The stepper column sits where the drawing code expects it: after the
+        // number, before the hint, with a gap on both sides.
+        check("steppers go between the number and the hint",
+              wide.value_x == 30 + 165 + 25 && wide.controls_x == wide.value_x + 33 + 25 &&
+                  wide.hint_x == wide.controls_x + 84 + 25);
 
-        SettingsColumns small = settings_columns_for(600, 400, natural_h, 176, 34, 319);
+        SettingsColumns small = settings_columns_for(600, 400, natural_h, 165, 33, 187, 84);
         check("small window clamps the panel", small.box.w == 600 - 24);
         check("small window still leaves room for a hint", small.hint_room >= 120);
         check("small window centers the panel",
               small.box.x == (600 - small.box.w) / 2 &&
               small.box.y == (400 - small.box.h) / 2);
+
+        // Rows without a number ask for no stepper column at all: the panel is the
+        // three columns it used to be.
+        SettingsColumns plain = settings_columns_for(1440, 720, natural_h, 165, 33, 187, 0);
+        check("no steppers, no stepper column",
+              plain.controls_x == plain.value_x + 33 &&
+                  plain.hint_x == plain.controls_x + 25 &&
+                  plain.box.w == 30 + 165 + 25 + 33 + 25 + 187 + 20);
     }
 
     std::printf("%s\n", fails ? "helpcheck FAIL" : "helpcheck ok");

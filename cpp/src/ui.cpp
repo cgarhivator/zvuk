@@ -206,6 +206,13 @@ void Ui::set_player(Player* player) {
     wf_cache_width_ = 0;
     wf_cache_start_ = 0.0;
     wf_cache_duration_ = 0.0;
+    // Practice mode is a state of the window rather than of the file: opening
+    // another one picks it up again, with a ladder starting at the speed the new
+    // file plays at.  A half-typed number belongs to the file it was typed over.
+    if (player_)
+        player_->set_practice(practice_on_, settings_->practice_step_pct(),
+                              settings_->practice_max_pct());
+    cancel_edit();
     SDL_SetWindowTitle(window_, window_title().c_str());
 }
 
@@ -353,11 +360,16 @@ HelpLayout help_layout_for(int window_w, int window_h, int rows,
 // into whatever is left over; the box only shrinks when the window cannot show
 // all of it, and then `hint_room` says how much of a hint is visible.
 SettingsColumns settings_columns_for(int window_w, int window_h, int natural_h,
-                                     int label_w, int value_w, int hint_w) {
+                                     int label_w, int value_w, int hint_w,
+                                     int controls_w) {
     SettingsColumns out;
     out.label_x = kSettingsPadLeft;
     out.value_x = out.label_x + label_w + kSettingsLabelGap;
-    out.hint_x = out.value_x + value_w + kSettingsValueGap;
+    // Only a number row has [-] [+] controls, and only then does that column ask
+    // for a gap of its own: with none, the panel is the three columns it used to be.
+    const int controls_gap = controls_w > 0 ? kSettingsValueGap : 0;
+    out.controls_x = out.value_x + value_w + controls_gap;
+    out.hint_x = out.controls_x + controls_w + kSettingsValueGap;
     out.box = modal_box_for(window_w, window_h, out.hint_x + hint_w + kSettingsPadRight,
                             natural_h);
     out.hint_room = std::max(0, out.box.w - out.hint_x - kSettingsPadRight);
@@ -427,6 +439,127 @@ void Ui::toggle_remember_window() {
         save_window_geometry(true);
     else
         settings_->set_window(0, 0, 0, 0, false);
+}
+
+// The "Practice" button and F5.  The ladder itself lives in the Player: this
+// records that the user asked for it, which is what the button and the
+// "PRACTICE:" line show, and hands the request to the player when there is one.
+// With no file loaded there is nothing to ramp, but the button still reads ON,
+// and set_player() passes the state on when a file does arrive.
+void Ui::toggle_practice() {
+    practice_on_ = !practice_on_;
+    if (player_)
+        player_->set_practice(practice_on_, settings_->practice_step_pct(),
+                              settings_->practice_max_pct());
+}
+
+// Editing the ramp while a run is going: the repetition playing now keeps its
+// speed and the new step or ceiling takes over from the next wrap.
+void Ui::apply_practice_ramp() {
+    if (player_)
+        player_->set_practice_ramp(settings_->practice_step_pct(),
+                                   settings_->practice_max_pct());
+}
+
+int Ui::practice_rep() const {
+    return player_ ? player_->practice_rep() : 0;
+}
+
+// The '+'/'-' step, from the "Speed step %" row.  The Player clamps what it is
+// given to its own 1-10% bounds, so even a settings file edited by hand moves the
+// speed by a usable amount.
+double Ui::speed_step() const {
+    return settings_->speed_step_pct() / 100.0;
+}
+
+// The three numeric settings rows: the range each one accepts is the range the
+// settings store clamps to, so the panel and the file cannot disagree.
+int Ui::row_min(Row row) const {
+    switch (row) {
+        case kRowSpeedStep:
+            return Settings::kMinSpeedStepPct;
+        case kRowPracticeStep:
+            return Settings::kMinPracticeStepPct;
+        case kRowPracticeMax:
+            return Settings::kMinPracticeMaxPct;
+        default:
+            return 0;
+    }
+}
+
+int Ui::row_max(Row row) const {
+    switch (row) {
+        case kRowSpeedStep:
+            return Settings::kMaxSpeedStepPct;
+        case kRowPracticeStep:
+            return Settings::kMaxPracticeStepPct;
+        case kRowPracticeMax:
+            return Settings::kMaxPracticeMaxPct;
+        default:
+            return 1;
+    }
+}
+
+int Ui::row_value(Row row) const {
+    switch (row) {
+        case kRowSpeedStep:
+            return settings_->speed_step_pct();
+        case kRowPracticeStep:
+            return settings_->practice_step_pct();
+        case kRowPracticeMax:
+            return settings_->practice_max_pct();
+        default:
+            return 0;
+    }
+}
+
+void Ui::set_row_value(Row row, int value) {
+    switch (row) {
+        case kRowSpeedStep:
+            settings_->set_speed_step_pct(value);
+            break;
+        case kRowPracticeStep:
+            settings_->set_practice_step_pct(value);
+            apply_practice_ramp();
+            break;
+        case kRowPracticeMax:
+            settings_->set_practice_max_pct(value);
+            apply_practice_ramp();
+            break;
+        default:
+            break;
+    }
+}
+
+// Clicking a number puts the row into edit mode: what it held is replaced by
+// whatever is typed, and typing nothing leaves it as it was.
+void Ui::begin_edit(Row row) {
+    if (edit_row_ == row)
+        return;  // already typing in this row: what has been typed stays typed
+    commit_edit();  // a click on another row keeps the number typed in the first
+    edit_row_ = row;
+    edit_text_.clear();
+}
+
+void Ui::commit_edit() {
+    if (edit_row_ < 0)
+        return;
+    const Row row = static_cast<Row>(edit_row_);
+    if (!edit_text_.empty())
+        set_row_value(row, std::atoi(edit_text_.c_str()));
+    edit_row_ = -1;
+    edit_text_.clear();
+}
+
+void Ui::cancel_edit() {
+    edit_row_ = -1;
+    edit_text_.clear();
+}
+
+// The [-] [+] boxes: one press is one unit of the setting, kept inside its range
+// by the setter itself.
+void Ui::step_number(Row row, int delta) {
+    set_row_value(row, row_value(row) + delta);
 }
 
 // The app icon, from src/appicon.cpp: what a titlebar, a taskbar entry and an
@@ -533,6 +666,34 @@ void Ui::handle_key(const SDL_Event& e) {
     bool shift = (mods & KMOD_SHIFT) != 0;
     SDL_Keycode sym = e.key.keysym.sym;
 
+    // A number being typed in the settings panel owns the keyboard until Enter
+    // commits it or Escape gives it up: the digits of a value are digits, not the
+    // shortcuts they would otherwise be.  Any other key finishes the number first
+    // and then acts as usual, so a half-typed value never swallows the space bar.
+    if (edit_row_ >= 0) {
+        if (sym == SDLK_ESCAPE) {
+            cancel_edit();
+            return;
+        }
+        const int digit = (sym >= SDLK_0 && sym <= SDLK_9) ? sym - SDLK_0
+                            : (sym >= SDLK_KP_1 && sym <= SDLK_KP_9) ? sym - SDLK_KP_1 + 1
+                            : (sym == SDLK_KP_0) ? 0
+                            : -1;
+        if (digit >= 0) {
+            if (edit_text_.size() < 3)
+                edit_text_.push_back(static_cast<char>('0' + digit));
+            return;
+        }
+        if (sym == SDLK_BACKSPACE) {
+            if (!edit_text_.empty())
+                edit_text_.pop_back();
+            return;
+        }
+        commit_edit();
+        if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_TAB)
+            return;
+    }
+
     switch (sym) {
         case SDLK_PAGEUP:
             scale_window(1.10);
@@ -545,11 +706,18 @@ void Ui::handle_key(const SDL_Event& e) {
             if (show_help_)
                 show_settings_ = false;  // one modal at a time
             break;
+        case SDLK_F5:
+            // Practice mode.  The same switch as the button in the bottom panel.
+            toggle_practice();
+            break;
         case SDLK_s:
             show_settings_ = !show_settings_;
             if (show_settings_)
                 show_help_ = false;  // one modal at a time
+            else
+                cancel_edit();
             hit_rows_.clear();
+            hit_steps_.clear();
             break;
         case SDLK_w:
             // The "Remember window" row, without opening the panel for it.
@@ -593,7 +761,7 @@ void Ui::handle_key(const SDL_Event& e) {
             else if (ctrl)
                 player_->bump_pitch(kPitchStep);
             else
-                player_->bump_speed(kSpeedStep);
+                player_->bump_speed(speed_step());
             break;
         case SDLK_MINUS:
         case SDLK_KP_MINUS:
@@ -604,7 +772,7 @@ void Ui::handle_key(const SDL_Event& e) {
             else if (ctrl)
                 player_->bump_pitch(-kPitchStep);
             else
-                player_->bump_speed(-kSpeedStep);
+                player_->bump_speed(-speed_step());
             break;
         default:
             break;
@@ -661,7 +829,7 @@ void Ui::draw() {
     SDL_RenderFillRect(renderer_, &divider);
 
     char line[256];
-    std::string stats[4];
+    std::string stats[5];
     if (player_) {
         const char* status = player_->is_playing() ? "PLAYING" : "PAUSED";
         double t = player_->current_logical_time();
@@ -696,11 +864,17 @@ void Ui::draw() {
             }
             return "LOOP:  " + loop_txt;
         }();
+        // Which pass of the loop is playing.  A repetition has not finished yet on
+        // the first pass, and there is none without a player, so both read as a
+        // dash rather than a count.
+        const int rep = practice_rep();
+        stats[4] = rep > 0 ? "PRACTICE: rep " + std::to_string(rep) : "PRACTICE: -";
     } else {
         stats[0] = "TIME:  -";
         stats[1] = "SPEED: -";
         stats[2] = "PITCH: -";
         stats[3] = "LOOP:  -";
+        stats[4] = "PRACTICE: -";
     }
 
     SDL_Color text_color = rgb(220, 220, 220);
@@ -716,26 +890,34 @@ void Ui::draw() {
         y_offset += 22;
     }
 
-    // Bottom right of the panel, right to left: the help hint, the "Settings"
-    // button, then the "Open" button.  All three are measured so the buttons sit
-    // to the left of the hint; both boxes are kept for click hit-testing in run().
+    // Bottom right of the panel, right to left: the help hint, then the three
+    // buttons - Settings, Practice, Open.  Each is measured so the boxes sit to
+    // the left of the hint, and every box is kept for click hit-testing in run().
     {
         bool picking = request_ && request_->open.load(std::memory_order_acquire);
-        SDL_Texture* help_tex = text(font_bold_, "Press F1 for help", rgb(120, 180, 255));
-        SDL_Texture* btn_tex = text(font_bold_, "Settings", rgb(120, 180, 255));
-        // Dimmed while the file dialog is up, which is the only time it is busy.
-        SDL_Texture* open_tex =
+        const SDL_Color lit = rgb(120, 180, 255);
+        const SDL_Color dark = rgb(24, 26, 32);
+        SDL_Texture* help_tex = text(font_bold_, "Press F1 for help", lit);
+        // The practice label is the same word either way, so the box never
+        // changes size: on is the same blue, filled, with dark text on it.
+        SDL_Texture* labels[3] = {
+            text(font_bold_, "Settings", lit),
+            text(font_bold_, "Practice", practice_on_ ? dark : lit),
+            // Dimmed while the file dialog is up, which is the only time it is busy.
             text(font_bold_, picking ? "Opening..." : "Open",
-                 picking ? rgb(90, 120, 165) : rgb(120, 180, 255));
-        int hw = 0, hh = 0, bw = 0, ow = 0;
+                 picking ? rgb(90, 120, 165) : lit),
+        };
+        const bool filled[3] = {false, practice_on_, false};
+
+        int hw = 0, hh = 0;
+        int width_of[3] = {0, 0, 0};
         if (help_tex)
             SDL_QueryTexture(help_tex, nullptr, nullptr, &hw, &hh);
-        if (btn_tex)
-            SDL_QueryTexture(btn_tex, nullptr, nullptr, &bw, nullptr);
-        if (open_tex)
-            SDL_QueryTexture(open_tex, nullptr, nullptr, &ow, nullptr);
+        for (int i = 0; i < 3; ++i)
+            if (labels[i])
+                SDL_QueryTexture(labels[i], nullptr, nullptr, &width_of[i], nullptr);
         if (hh == 0)
-            hh = 24;
+            hh = 21;
 
         const int margin = 20;
         const int x_help = width_ - hw - margin;
@@ -745,18 +927,20 @@ void Ui::draw() {
             SDL_RenderCopy(renderer_, help_tex, nullptr, &dst);
         }
 
-        // The same box size and gap for both buttons.
+        // The same padding and gap for all three buttons.
         const int pad_x = 10, pad_y = 5, gap = 24;
-        SDL_Texture* boxes[2] = {btn_tex, open_tex};
-        SDL_Rect* out[2] = {&settings_button_, &open_button_};
-        int width_of[2] = {bw, ow};
+        SDL_Rect* out[3] = {&settings_button_, &practice_button_, &open_button_};
         int x_right = x_help;
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < 3; ++i) {
             SDL_Rect box{x_right - width_of[i] - 2 * pad_x - gap, y_text - pad_y,
                          width_of[i] + 2 * pad_x, hh + 2 * pad_y};
-            if (boxes[i]) {
+            if (filled[i]) {
+                SDL_SetRenderDrawColor(renderer_, 120, 180, 255, 255);
+                SDL_RenderFillRect(renderer_, &box);
+            }
+            if (labels[i]) {
                 SDL_Rect dst{box.x + pad_x, y_text, width_of[i], hh};
-                SDL_RenderCopy(renderer_, boxes[i], nullptr, &dst);
+                SDL_RenderCopy(renderer_, labels[i], nullptr, &dst);
             }
             SDL_SetRenderDrawColor(renderer_, 70, 130, 240, 255);
             SDL_Rect border[4] = {
@@ -930,7 +1114,14 @@ std::string Ui::status_message() const {
 }
 
 void Ui::draw_help_overlay() {
-    struct Shortcut { const char* key; const char* desc; };
+    struct Shortcut { std::string key, desc; };
+    // The two speed-related lines carry the numbers the settings panel holds, so
+    // the help menu says what the keys actually do right now.
+    const int step_pct = settings_ ? settings_->speed_step_pct() : Settings::kDefaultSpeedStepPct;
+    const int prac_step = settings_ ? settings_->practice_step_pct()
+                                    : Settings::kDefaultPracticeStepPct;
+    const int prac_max = settings_ ? settings_->practice_max_pct()
+                                   : Settings::kDefaultPracticeMaxPct;
     const Shortcut shortcuts[] = {
         {"SPACE", "Play / Pause"},
         {"Ctrl + O", "Open another file (or the Open button)"},
@@ -940,11 +1131,13 @@ void Ui::draw_help_overlay() {
         {"0 / Num 0", "Reset speed to 1.00x and pitch to 0"},
         {"Mouse Wheel", "Zoom in / Zoom out"},
         {"Middle Drag", "Pan timeline"},
-        {"+ / -", "Speed +/- 3% steps (0.25-4.00x)"},
+        {"+ / -", "Speed +/- " + std::to_string(step_pct) + "% steps (0.25-4.00x)"},
         {"Ctrl + (+/-)", "Pitch up / down (1 semitone)"},
         {"Ctrl + Shift + (+/-)", "Fine pitch (10 cents)"},
         {"I / O", "Set Loop-In / Loop-Out points"},
         {"P", "Clear loop points"},
+        {"F5", "Practice: +" + std::to_string(prac_step) + "% per rep, cap " +
+               std::to_string(prac_max) + "%"},
         {"F1", "Toggle this help menu"},
         {"S", "Open / close the settings panel"},
         {"W", "Remember window position and size, on / off"},
@@ -1050,31 +1243,49 @@ void Ui::draw_help_overlay() {
     }
 }
 
-// Settings modal: the three toggles (save speed, save pitch, remember window)
-// and the reset-all button.  Rows are clickable; their rects are recorded in
-// hit_rows_ for the event loop.
+// Settings modal: the three toggles (save speed, save pitch, remember window), the
+// three percent fields - typed in or stepped with the boxes beside them - and the
+// reset-all button.  Rows are clickable; their rects are recorded in hit_rows_,
+// the stepper boxes in hit_steps_, for the event loop.
 void Ui::draw_settings_overlay() {
     hit_rows_.clear();
+    hit_steps_.clear();
 
     struct RowSpec {
-        const char* label, * value, * hint;
+        std::string label, value, hint;
         bool clickable;
+        bool numeric;  // typed in, and has the [-] [+] steppers beside it
         Row row;
         SDL_Color value_color;
     };
     auto toggle_color = [](bool on) {
         return on ? rgb(120, 220, 140) : rgb(150, 150, 150);
     };
+    // A number being typed in shows the digits so far with a caret under them.
+    auto number_text = [&](Row r, int value) {
+        if (edit_row_ == r)
+            return edit_text_ + "_";
+        return std::to_string(value);
+    };
+    auto number_color = [&](Row r) {
+        return edit_row_ == r ? rgb(255, 255, 255) : rgb(215, 225, 240);
+    };
     const RowSpec rows[] = {
         {"Save speed", settings_->save_speed() ? "ON" : "OFF",
-         "auto-saves every speed change", true, kRowSpeed,
+         "auto-save speed", true, false, kRowSpeed,
          toggle_color(settings_->save_speed())},
         {"Save pitch", settings_->save_pitch() ? "ON" : "OFF",
-         "auto-saves every pitch change", true, kRowPitch,
+         "auto-save pitch", true, false, kRowPitch,
          toggle_color(settings_->save_pitch())},
         {"Remember window", settings_->remember_window() ? "ON" : "OFF",
-         "keeps position and size", true, kRowRemember,
+         "keeps size/pos", true, false, kRowRemember,
          toggle_color(settings_->remember_window())},
+        {"Speed step %", number_text(kRowSpeedStep, settings_->speed_step_pct()),
+         "percent per press", true, true, kRowSpeedStep, number_color(kRowSpeedStep)},
+        {"Practice step %", number_text(kRowPracticeStep, settings_->practice_step_pct()),
+         "percent per rep", true, true, kRowPracticeStep, number_color(kRowPracticeStep)},
+        {"Practice max %", number_text(kRowPracticeMax, settings_->practice_max_pct()),
+         "cap for practice", true, true, kRowPracticeMax, number_color(kRowPracticeMax)},
     };
     const int row_count = static_cast<int>(sizeof(rows) / sizeof(rows[0]));
 
@@ -1108,7 +1319,7 @@ void Ui::draw_settings_overlay() {
     int footer_w = 0, footer_h = 0;
     measure(footer, footer_w, footer_h);
 
-    // The panel's vertical rhythm: the title band, three rows, the note under
+    // The panel's vertical rhythm: the title band, six rows, the note under
     // them, the reset button, and the line that says how to close the panel.
     const int title_y = 16;                  // air above the title
     const int head_gap = 14;                 // title to the first row
@@ -1121,23 +1332,34 @@ void Ui::draw_settings_overlay() {
     const int head = title_y + title_h + head_gap;
     for (const RowSpec& r : rows) {
         int w, h;
-        measure(text(font_bold_, r.label, rgb(90, 180, 255)), w, h);
+        measure(text(font_bold_, r.label.c_str(), rgb(90, 180, 255)), w, h);
         label_w = std::max(label_w, w);
         line_h = std::max(line_h, h);
-        measure(text(font_bold_, r.value, r.value_color), w, h);
+        measure(text(font_bold_, r.value.c_str(), r.value_color), w, h);
         value_w = std::max(value_w, w);
-        measure(text(font_, r.hint, rgb(150, 150, 150)), w, h);
+        measure(text(font_, r.hint.c_str(), rgb(150, 150, 150)), w, h);
         hint_w = std::max(hint_w, w);
     }
     if (line_h <= 0)
         line_h = 21;
     const int row_pitch = line_h + row_air;
 
+    // The two steppers beside a number are boxes of their own, so they need a
+    // column too: [-] then [+], with a gap wide enough to aim at.
+    const char* const kStepMinus = "[-]", * const kStepPlus = "[+]";
+    const int step_gap = 18;
+    int step_w = 0, step_h = 0, other_w = 0, other_h = 0;
+    measure(text(font_bold_, kStepMinus, rgb(120, 180, 255)), step_w, step_h);
+    measure(text(font_bold_, kStepPlus, rgb(120, 180, 255)), other_w, other_h);
+    step_w = std::max(step_w, other_w);
+    step_h = std::max(step_h, other_h);
+    const int controls_w = 2 * step_w + step_gap;
+
     const int natural_h = head + row_count * row_pitch + note_gap + note_h + button_gap +
                           button_air + (reset_h + 2 * button_pad_y) + footer_gap + footer_h +
                           footer_gap;
     const SettingsColumns cols =
-        settings_columns_for(width_, height_, natural_h, label_w, value_w, hint_w);
+        settings_columns_for(width_, height_, natural_h, label_w, value_w, hint_w, controls_w);
     const int box_x = cols.box.x, box_y = cols.box.y;
     const int box_w = cols.box.w, box_h = cols.box.h;
 
@@ -1172,9 +1394,9 @@ void Ui::draw_settings_overlay() {
 
     int y = box_y + head;
     for (const RowSpec& r : rows) {
-        SDL_Texture* label = text(font_bold_, r.label, rgb(90, 180, 255));
-        SDL_Texture* value = text(font_bold_, r.value, r.value_color);
-        SDL_Texture* hint = text(font_, r.hint, rgb(150, 150, 150));
+        SDL_Texture* label = text(font_bold_, r.label.c_str(), rgb(90, 180, 255));
+        SDL_Texture* value = text(font_bold_, r.value.c_str(), r.value_color);
+        SDL_Texture* hint = text(font_, r.hint.c_str(), rgb(150, 150, 150));
         int w, h;
         if (label) {
             measure(label, w, h);
@@ -1196,11 +1418,44 @@ void Ui::draw_settings_overlay() {
             SDL_Rect dst{box_x + cols.hint_x, y, room, h};
             SDL_RenderCopy(renderer_, hint, &src, &dst);  // clipped, never scaled
         }
+        if (r.numeric) {
+            // [-] and [+], each in a box of its own.  A stepper at the end of its
+            // range is dimmed instead of inert-looking: it says why it does nothing.
+            const int value = row_value(r.row);
+            const SDL_Color live = rgb(120, 180, 255), dim = rgb(60, 80, 110);
+            struct Glyph {
+                const char* glyph;
+                SDL_Color color;
+                bool minus;
+            };
+            const Glyph glyphs[2] = {
+                {kStepMinus, value > row_min(r.row) ? live : dim, true},
+                {kStepPlus, value < row_max(r.row) ? live : dim, false},
+            };
+            int sx = box_x + cols.controls_x;
+            for (const Glyph& g : glyphs) {
+                SDL_Rect cell{sx, y - 4, step_w, line_h + 8};
+                SDL_SetRenderDrawColor(renderer_, 50, 65, 95, 255);
+                SDL_RenderDrawRect(renderer_, &cell);
+                SDL_Texture* glyph_tex = text(font_bold_, g.glyph, g.color);
+                if (glyph_tex) {
+                    int tw, th;
+                    measure(glyph_tex, tw, th);
+                    SDL_Rect dst{sx + (step_w - tw) / 2, y, std::max(1, tw), th};
+                    SDL_RenderCopy(renderer_, glyph_tex, nullptr, &dst);
+                }
+                hit_steps_.push_back({cell, r.row, g.minus ? -1 : 1});
+                sx += step_w + step_gap;
+            }
+        }
         if (r.clickable) {
             // The clickable band covers the row from its label to the end of the
-            // hint column, so clicking anywhere along the line toggles it.
+            // hint column, so clicking anywhere along the line toggles it.  A
+            // number's band stops short of its steppers, so pressing [-] or [+] is
+            // not also a click on the number itself.
             const int row_x = box_x + cols.label_x - 10;
-            const int row_right = box_x + cols.hint_x + cols.hint_room;
+            const int row_right = r.numeric ? box_x + cols.controls_x - 6
+                                            : box_x + cols.hint_x + cols.hint_room;
             hit_rows_.push_back({{row_x, y - 5, std::max(1, row_right - row_x), h + 10},
                                  r.row});
         }
@@ -1249,13 +1504,25 @@ void Ui::draw_settings_overlay() {
     }
 }
 
-// Left click: the Settings button and the settings overlay rows are handled
-// here; with the overlay open, a click anywhere else only closes it. A click
-// on the waveform seeks, exactly as before.
+// Left click: the Open and Practice buttons and the settings overlay rows are
+// handled here; with the overlay open, a click anywhere else closes it, after
+// committing whatever number was being typed in.  A click on a number's row starts
+// typing in it; a click on its [-] or [+] steps it.  A click on the waveform seeks,
+// exactly as before.
 void Ui::handle_left_click(int x, int y) {
     if (show_settings_) {
         if (point_in(settings_button_, x, y)) {
+            commit_edit();
             show_settings_ = false;
+            return;
+        }
+        // The steppers are tested first: their boxes sit inside a row band, and a
+        // press on one is meant to change the number, not start typing in it.
+        for (const HitStep& step : hit_steps_) {
+            if (!point_in(step.rect, x, y))
+                continue;
+            commit_edit();
+            step_number(step.row, step.delta);
             return;
         }
         for (const HitRow& hit : hit_rows_) {
@@ -1263,13 +1530,15 @@ void Ui::handle_left_click(int x, int y) {
                 continue;
             switch (hit.row) {
                 case kRowSpeed: {
+                    commit_edit();
                     bool on = !settings_->save_speed();
                     settings_->set_save_speed(on);
                     if (on && player_)
-                        settings_->set_speed(player_->settings_key(), player_->speed());
+                        settings_->set_speed(player_->settings_key(), player_->manual_speed());
                     break;
                 }
                 case kRowPitch: {
+                    commit_edit();
                     bool on = !settings_->save_pitch();
                     settings_->set_save_pitch(on);
                     if (on && player_)
@@ -1277,14 +1546,22 @@ void Ui::handle_left_click(int x, int y) {
                     break;
                 }
                 case kRowRemember:
+                    commit_edit();
                     toggle_remember_window();
                     break;
+                case kRowSpeedStep:
+                case kRowPracticeStep:
+                case kRowPracticeMax:
+                    begin_edit(hit.row);  // click the number, then type it in
+                    return;               // the edit just started must not be committed
                 case kRowReset:
+                    commit_edit();
                     settings_->reset_all();
                     break;
             }
             return;
         }
+        commit_edit();
         show_settings_ = false;  // clicked outside the box
         return;
     }
@@ -1292,6 +1569,13 @@ void Ui::handle_left_click(int x, int y) {
     if (point_in(settings_button_, x, y)) {
         show_settings_ = true;
         hit_rows_.clear();
+        hit_steps_.clear();
+        return;
+    }
+    // Before the waveform seek: the practice button sits in the panel too, but a
+    // click under it should not seek.
+    if (point_in(practice_button_, x, y)) {
+        toggle_practice();
         return;
     }
     // Before the waveform seek: the "Open" button sits in the panel, but a stray
@@ -1404,7 +1688,11 @@ int Ui::run(double exit_after_seconds, const std::string& dump_path, bool show_h
 
                 case SDL_KEYDOWN:
                     if (e.key.keysym.sym == SDLK_ESCAPE) {
-                        if (show_settings_)
+                        // Escape gives up a number being typed in first, keeping the
+                        // panel open; then it closes the panel; then it quits.
+                        if (edit_row_ >= 0)
+                            cancel_edit();
+                        else if (show_settings_)
                             show_settings_ = false;  // close the modal first
                         else
                             running = false;
