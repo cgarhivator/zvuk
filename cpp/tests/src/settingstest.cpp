@@ -20,6 +20,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -72,6 +73,31 @@ static void push_click(int x, int y) {
 
 static SDL_Rect center_of(const SDL_Rect& r) {
     return {r.x + r.w / 2, r.y + r.h / 2, 1, 1};
+}
+
+// Types into the window the way a keyboard does, one key press per character.  The
+// settings panel reads a number being typed from the key presses, not from text
+// events.
+static void type_digits(const std::string& digits) {
+    for (char ch : digits) {
+        SDL_Event d{};
+        d.type = SDL_KEYDOWN;
+        d.key.keysym.sym = ch;
+        SDL_PushEvent(&d);
+        SDL_Event u{};
+        u.type = SDL_KEYUP;
+        u.key.keysym.sym = ch;
+        SDL_PushEvent(&u);
+    }
+}
+
+// Finds the [-] or [+] box belonging to a number row, as draw() laid it out.
+static const Ui::Stepper* stepper_for(const std::vector<Ui::Stepper>& steps,
+                                      Ui::Row row, int delta) {
+    for (const Ui::Stepper& s : steps)
+        if (s.row == row && s.delta == delta)
+            return &s;
+    return nullptr;
 }
 
 // ---------------------------------------------------------------- the store
@@ -304,6 +330,86 @@ static void test_player(const AudioData& audio) {
           std::fabs(e.pitch + 1.5) < 1e-9 && std::fabs(e.speed - 1.25) < 1e-9);
 }
 
+// Pump playback until 'reps' repetitions have been counted, and return the speed
+// each one played at.  In the real program the sound card is the one that eats the
+// queue; these tests do it by hand because their Player has no pump thread.
+static std::vector<double> run_reps(Player& player, int reps) {
+    std::vector<double> speeds;
+    speeds.push_back(player.speed());
+    int rep = player.practice_rep();
+    int starved = 0;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+
+    while (player.practice_rep() < reps) {
+        std::vector<float> buf(1024);
+        unsigned int got = player.consume(buf.data(), 1024);
+        if (got == 0) {
+            if (!player.is_playing() || std::chrono::steady_clock::now() > deadline ||
+                ++starved > 30000) {
+                ++failures;
+                std::printf("  %-30s STARVED after %d reps\n", "pumping repetitions", rep);
+                return speeds;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+        starved = 0;
+        if (player.practice_rep() != rep) {
+            rep = player.practice_rep();
+            speeds.push_back(player.speed());
+        }
+    }
+    return speeds;
+}
+
+// Clicks a settings row in the open panel, by which row it is.  The rects move
+// when the panel relayouts, so they are read again here rather than kept.
+static bool click_row(Ui& ui, Ui::Row row) {
+    const std::vector<SDL_Rect> rows = ui.settings_rows();
+    if (rows.size() <= static_cast<size_t>(row)) {
+        ++failures;
+        std::printf("  %-30s NO ROW\n", "settings row laid out");
+        return false;
+    }
+    SDL_Rect c = center_of(rows[static_cast<size_t>(row)]);
+    push_click(c.x, c.y);
+    ui.run(0.15);
+    return true;
+}
+
+// Clicks the [-] or [+] box belonging to a number row.  The boxes sit right
+// beside the number, so they are looked up in the panel as it is now.
+static bool click_stepper(Ui& ui, Ui::Row row, int delta) {
+    const std::vector<Ui::Stepper> steps = ui.steppers();
+    const Ui::Stepper* step = stepper_for(steps, row, delta);
+    if (!step) {
+        ++failures;
+        std::printf("  %-30s NO BOX\n", "stepper box laid out");
+        return false;
+    }
+    SDL_Rect c = center_of(step->rect);
+    push_click(c.x, c.y);
+    ui.run(0.15);
+    return true;
+}
+
+// Clicks a number row in the open settings panel, types into it, and presses Enter.
+static void type_row(Ui& ui, Ui::Row row, const std::string& digits) {
+    const std::vector<SDL_Rect> rows = ui.settings_rows();
+    if (rows.size() <= static_cast<size_t>(row)) {
+        ++failures;
+        std::printf("  %-30s NO ROW\n", "typing into a settings row");
+        return;
+    }
+    SDL_Rect c = center_of(rows[static_cast<size_t>(row)]);
+    push_click(c.x, c.y);
+    ui.run(0.1);
+    type_digits(digits);
+    ui.run(0.1);
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+}
+
 // ------------------------------------------------------------- the UI panel
 static void test_ui(const AudioData& audio, const std::string& title) {
     std::printf("Settings panel\n");
@@ -319,6 +425,7 @@ static void test_ui(const AudioData& audio, const std::string& title) {
 
     Ui ui(player, settings, title);
 
+
     // 1. 'S' opens the panel; the rows and the button are laid out.
     push_key(SDLK_s);
     ui.run(0.3, tmp("-panel.bmp"), false);
@@ -326,17 +433,20 @@ static void test_ui(const AudioData& audio, const std::string& title) {
     check("only one modal at a time", !ui.help_open());
     check("bottom-panel button laid out", ui.settings_button().w > 0);
     std::vector<SDL_Rect> rows = ui.settings_rows();
-    check("four clickable rows laid out", rows.size() == 4);
-    if (rows.size() != 4)
+    check("seven clickable rows laid out", rows.size() == 7);
+    if (rows.size() != 7)
         return;
-    const SDL_Rect speed_row = rows[0], pitch_row = rows[1],
-                   remember_row = rows[2], reset_row = rows[3];
+    // Three switches, then the three numbers, then the reset button, stacked in
+    // one column.
+    bool stacked = true;
+    for (int i = 1; i < Ui::kRowReset; ++i)
+        stacked = stacked && rows[i].y > rows[i - 1].y &&
+                  rows[i].x == rows[i - 1].x && rows[i].h == rows[i - 1].h;
+    check("the rows are laid out in a column", stacked);
 
     // 2. Clicking "Save speed" turns it on and records the current speed.
     {
-        SDL_Rect c = center_of(speed_row);
-        push_click(c.x, c.y);
-        ui.run(0.3);
+        click_row(ui, Ui::kRowSpeed);
         check("clicking the row toggles saving", settings.save_speed());
         check("the panel stays open", ui.settings_open());
         Settings::Entry e;
@@ -347,9 +457,7 @@ static void test_ui(const AudioData& audio, const std::string& title) {
 
     // 3. Clicking "Save pitch" turns it off; the stored number stays.
     {
-        SDL_Rect c = center_of(pitch_row);
-        push_click(c.x, c.y);
-        ui.run(0.3);
+        click_row(ui, Ui::kRowPitch);
         check("pitch saving switched off", !settings.save_pitch());
         Settings::Entry e;
         check("stored pitch is left alone",
@@ -372,7 +480,75 @@ static void test_ui(const AudioData& audio, const std::string& title) {
               player.current_logical_time() > 3.0);
     }
 
-    // 5. The bottom-panel button opens it again; Esc closes it instead of
+    // 5. The three numbers: click the row to type in it, Enter to commit, the
+    //    [-] [+] boxes to step, and every value clamped to its range.
+    {
+        push_key(SDLK_s);
+        ui.run(0.2);
+        check("the panel is open for the numbers", ui.settings_open());
+        check("six stepper boxes laid out", ui.steppers().size() == 6);
+
+        // Typing lands in the row clicked and nothing is recorded until Enter:
+        // the settings file only ever sees a whole number the player can use.
+        click_row(ui, Ui::kRowSpeedStep);
+        type_digits("99");
+        ui.run(0.2);
+        check("a number being typed is not committed yet",
+              settings.speed_step_pct() == 3);
+        push_key(SDLK_RETURN);
+        ui.run(0.2);
+        check("Enter commits the number clamped", settings.speed_step_pct() == 10);
+
+        // A box at the top of its range holds the number, and the click stays
+        // inside the panel: it neither closes it nor starts a typed number.
+        bool boxed = click_stepper(ui, Ui::kRowSpeedStep, +1);
+        check("the plus box holds at the top",
+              boxed && settings.speed_step_pct() == 10 && ui.settings_open());
+
+        bool stepped = true;
+        for (int i = 0; i < 3; ++i)
+            stepped = click_stepper(ui, Ui::kRowSpeedStep, -1) && stepped;
+        check("the minus box steps down", stepped && settings.speed_step_pct() == 7);
+
+        // Escape gives up the half-typed number and keeps the panel.
+        click_row(ui, Ui::kRowPracticeMax);
+        type_digits("12");
+        push_key(SDLK_ESCAPE);
+        ui.run(0.2);
+        check("Escape abandons the number", settings.practice_max_pct() == 100);
+        check("Escape keeps the panel open", ui.settings_open());
+
+        // Clicking another row finishes the number being typed first.
+        click_row(ui, Ui::kRowPracticeStep);
+        type_digits("4");
+        click_row(ui, Ui::kRowPracticeMax);
+        check("another row commits the number first", settings.practice_step_pct() == 4);
+        check("the panel stays open", ui.settings_open());
+        check("the new row is being typed in", settings.practice_max_pct() == 100);
+        type_digits("60");
+        push_key(SDLK_RETURN);
+        ui.run(0.2);
+        check("the second number commits too", settings.practice_max_pct() == 60);
+
+        // The boxes belong to their own row, and they step by one.
+        check("the practice max box steps down",
+              click_stepper(ui, Ui::kRowPracticeMax, -1) &&
+                  settings.practice_max_pct() == 59);
+        check("the practice step box steps up",
+              click_stepper(ui, Ui::kRowPracticeStep, +1) &&
+                  settings.practice_step_pct() == 5);
+
+        Settings fresh(path);
+        check("the numbers are on disk",
+              fresh.load() && fresh.speed_step_pct() == 7 &&
+                  fresh.practice_step_pct() == 5 && fresh.practice_max_pct() == 59);
+
+        push_key(SDLK_s);
+        ui.run(0.2);
+        check("the panel closed again", !ui.settings_open());
+    }
+
+    // 6. The bottom-panel button opens it again; Esc closes it instead of
     //    quitting, and the app keeps running.
     {
         SDL_Rect c = center_of(ui.settings_button());
@@ -412,17 +588,12 @@ static void test_ui(const AudioData& audio, const std::string& title) {
         check("Esc quits while the help overlay is open", ms < 600);
     }
 
-    // 6. "Reset all" wipes every stored value and keeps the toggles.
+    // 7. "Reset all" wipes every stored value and keeps the toggles.
     {
         push_key(SDLK_s);
         ui.run(0.2);
-        std::vector<SDL_Rect> rows = ui.settings_rows();
-        check("the panel reopens after a quit", rows.size() == 4);
-        if (rows.size() != 4)
-            return;
-        SDL_Rect c = center_of(rows[3]);
-        push_click(c.x, c.y);
-        ui.run(0.3);
+        check("the panel reopens after a quit", ui.settings_open());
+        click_row(ui, Ui::kRowReset);
         check("reset_all clears the stored files", settings.file_count() == 0);
         check("reset_all keeps the toggles",
               settings.save_speed() && !settings.save_pitch());
@@ -463,9 +634,7 @@ static void test_ui(const AudioData& audio, const std::string& title) {
         check("remembering starts off",
               !settings.remember_window() && settings.window().width == 0);
 
-        SDL_Rect c = center_of(remember_row);
-        push_click(c.x, c.y);
-        ui.run(0.3);
+        click_row(ui, Ui::kRowRemember);
         check("clicking the row turns remembering on", settings.remember_window());
 
         SDL_Rect live = ui.window_geometry();
@@ -498,12 +667,231 @@ static void test_ui(const AudioData& audio, const std::string& title) {
     }
 }
 
+// ------------------------------------------------- practice mode in the window
+// The button, F5, and what the ladder does to a real loop while the window is
+// open.  The ladder only climbs when the player really wraps a segment, so this
+// pumps consume() by hand, exactly as the sound card would.
+static void test_practice_ui(const AudioData& audio, const std::string& title) {
+    std::printf("Practice mode in the window\n");
+
+    const std::string path = tmp("-practice.json");
+    Settings settings(path);
+    settings.set_speed_step_pct(5);
+    settings.set_practice_step_pct(2);
+    settings.set_practice_max_pct(150);
+    settings.set_save_speed(false);  // nothing is recorded until section 6 says so
+
+    Player player(audio, /*no_audio=*/true, /*internal_pump=*/false);
+    player.attach_settings(&settings, Settings::key_for(title));
+    Ui ui(player, settings, title);
+
+    // 1. The button sits between "Open" and "Settings", and both switches light
+    //    the same mode.
+    ui.run(0.2);
+    const SDL_Rect open = ui.open_button(), prac = ui.practice_button(),
+                   modal = ui.settings_button();
+    check("the practice button is laid out", prac.w > 0 && prac.h > 0);
+    check("it sits between the other two",
+          open.x < prac.x && prac.x < modal.x);
+    check("practice starts off", !ui.practice_mode() && !player.practice_mode());
+
+    SDL_Rect c = center_of(prac);
+    push_click(c.x, c.y);
+    ui.run(0.2);
+    check("clicking the button switches it on", ui.practice_mode() && player.practice_mode());
+
+    push_key(SDLK_F5);
+    ui.run(0.2);
+    check("F5 switches it off", !ui.practice_mode() && !player.practice_mode());
+
+    push_key(SDLK_F5);
+    ui.run(0.2);
+    check("F5 switches it back on", ui.practice_mode() && player.practice_mode());
+
+    // 2. A segment, a chosen speed, and the space bar: the run plays at the speed
+    //    it was switched on at, then one rung per repetition.  The chosen speed is
+    //    reached with the same presses the '-' key makes.
+    player.seek(0.0);
+    player.mark_loop_start();
+    player.seek(0.25);
+    player.mark_loop_end();
+    player.seek(0.0);
+    for (int i = 0; i < 10; ++i) {  // ten presses of the 5% step the settings hold
+        push_key(SDLK_MINUS);
+        ui.run(0.1);
+    }
+    check_num("rep 1 plays the chosen speed", player.speed(), 0.50);
+    check("the window shows the run", ui.practice_rep() == 1);
+
+    push_key(SDLK_SPACE);
+    ui.run(0.2);
+    check("the space bar started playback", player.is_playing());
+
+    const std::vector<double> speeds = run_reps(player, 6);
+    const double want[6] = {0.50, 0.52, 0.54, 0.56, 0.58, 0.60};
+    for (int i = 0; i < 6; ++i) {
+        char name[64];
+        std::snprintf(name, sizeof name, "rep %d plays %d%%", i + 1, 50 + 2 * i);
+        check_num(name, speeds[static_cast<size_t>(i)], want[i]);
+    }
+    check("the window counted six repetitions", ui.practice_rep() == 6);
+    check_num("the chosen speed is untouched", player.manual_speed(), 0.50);
+
+    // 3. A '+' press lifts the speed that is playing now — the ramped one, not the
+    //    speed the run started at — and the run is anchored there from rep 1.
+    push_key(SDLK_EQUALS);
+    ui.run(0.2);
+    check_num("the plus press lifts the speed now playing", player.speed(), 0.65);
+    check("and starts the run again", ui.practice_rep() == 1);
+    check_num("the chosen speed moves with it", player.manual_speed(), 0.65);
+    push_key(SDLK_MINUS);
+    ui.run(0.2);
+    check_num("so does a minus press", player.speed(), 0.60);
+    check("still at rep 1", ui.practice_rep() == 1);
+
+    // 4. Ordinary playing does not touch the run: a click on the waveform seeks
+    //    and the repetition stays.  Marking new points rewinds it to rep 1.
+    const std::vector<double> climbed = run_reps(player, 3);
+    check("the window counted three repetitions", ui.practice_rep() == 3);
+    check_num("and the speed climbed with them", climbed[2], 0.64);
+
+    push_click(300, 100);
+    ui.run(0.2);
+    check("a click on the waveform seeks", player.current_logical_time() > 1.0);
+    check("the run keeps its repetition", ui.practice_rep() == 3);
+    check_num("and its speed", player.speed(), 0.64);
+
+    player.seek(2.0);  // stand where a click would have left the player
+    push_key(SDLK_i);
+    ui.run(0.2);
+    check("a new in point rewinds the run", ui.practice_rep() == 1);
+    check_num("back to the chosen speed", player.speed(), 0.60);
+
+    player.seek(2.25);
+    push_key(SDLK_o);
+    ui.run(0.2);
+    check("so does a new out point", ui.practice_rep() == 1);
+
+    // 5. The ramp is what the settings rows say: a typed-in "speed step %" is how
+    //    far the next press walks, and typing new ramp numbers mid-run keeps the
+    //    run going.  The repetition playing now holds its speed, the new step
+    //    takes over from the next wrap, and the new ceiling is where the climb
+    //    stops.
+    push_key(SDLK_s);
+    ui.run(0.2);
+    check("the panel opens over a practice run", ui.settings_open());
+    type_row(ui, Ui::kRowSpeedStep, "10");
+    push_key(SDLK_s);
+    ui.run(0.2);
+    check("the speed step row edits", settings.speed_step_pct() == 10);
+    push_key(SDLK_EQUALS);
+    ui.run(0.2);
+    check_num("a press walks the step the settings chose", player.speed(), 0.70);
+    push_key(SDLK_MINUS);
+    ui.run(0.2);
+    check_num("so does a press the other way", player.speed(), 0.60);
+
+    push_key(SDLK_s);
+    ui.run(0.2);
+    type_row(ui, Ui::kRowPracticeStep, "5");
+    check("the practice step row edits", settings.practice_step_pct() == 5);
+    type_row(ui, Ui::kRowPracticeMax, "70");
+    check("so does the ceiling row", settings.practice_max_pct() == 70);
+    check("the run keeps its repetition while editing", ui.practice_rep() == 1);
+    push_key(SDLK_s);
+    ui.run(0.2);
+    check("the panel closes again", !ui.settings_open());
+
+    const std::vector<double> climb = run_reps(player, 5);
+    const double ramp[5] = {0.60, 0.65, 0.70, 0.70, 0.70};
+    for (int i = 0; i < 5; ++i) {
+        char name[64];
+        std::snprintf(name, sizeof name, "rep %d plays %d%%", i + 1,
+                      static_cast<int>(ramp[i] * 100.0 + 0.5));
+        check_num(name, climb[static_cast<size_t>(i)], ramp[i]);
+    }
+    check("the new ceiling stops the climb", std::fabs(player.speed() - 0.70) < 1e-6);
+
+    // 6. Practice speeds are never recorded, even with "Save speed" on: the file
+    //    keeps the speed the user chose, not the one the run reached.  Applying a
+    //    speed is not a hand press either, so it is not written.
+    push_key(SDLK_s);
+    ui.run(0.2);
+    type_row(ui, Ui::kRowPracticeMax, "150");
+    push_key(SDLK_s);
+    ui.run(0.2);
+    settings.set_save_speed(true);
+    player.set_speed(0.80);
+    Settings::Entry e;
+    check("applying a speed is not recorded",
+          !settings.find(Settings::key_for(title), e));
+    push_key(SDLK_EQUALS);  // 0.80 + the 10% step just typed in
+    ui.run(0.2);
+    check_num("a hand press is recorded", player.manual_speed(), 0.90);
+    check("and the file holds it",
+          settings.find(Settings::key_for(title), e) && e.has_speed &&
+              std::fabs(e.speed - 0.90) < 1e-9);
+    const std::vector<double> stored = run_reps(player, 3);
+    check_num("the run climbs from it", stored[2], 1.00);
+    settings.find(Settings::key_for(title), e);
+    check("and the file still holds the chosen speed",
+          e.has_speed && std::fabs(e.speed - 0.90) < 1e-9);
+    Settings fresh(path);
+    check("on disk as well",
+          fresh.load() && fresh.find(Settings::key_for(title), e) &&
+              std::fabs(e.speed - 0.90) < 1e-9);
+
+    // 7. Switching practice off hands back the chosen speed; switching it on
+    //    again starts at rep 1 from there.
+    push_key(SDLK_F5);
+    ui.run(0.2);
+    check_num("switching off hands back the chosen speed", player.speed(), 0.90);
+    check("the window has no repetition to show", ui.practice_rep() == 0);
+    push_key(SDLK_F5);
+    ui.run(0.2);
+    check_num("switching on starts from the chosen speed", player.speed(), 0.90);
+    check("at rep 1", ui.practice_rep() == 1);
+
+    // 8. A chosen speed already at or above the ceiling: the repetitions still
+    //    count and the speed holds; the ceiling never pulls it down.
+    push_key(SDLK_s);
+    ui.run(0.2);
+    type_row(ui, Ui::kRowPracticeMax, "50");
+    push_key(SDLK_s);
+    ui.run(0.2);
+    const std::vector<double> held = run_reps(player, 3);
+    for (int i = 0; i < 3; ++i) {
+        char name[64];
+        std::snprintf(name, sizeof name, "rep %d holds the chosen speed", i + 1);
+        check_num(name, held[static_cast<size_t>(i)], 0.90);
+    }
+    check("the repetitions still count", ui.practice_rep() == 3);
+
+    // 9. With no file to ramp, the button still reads ON, and a player that
+    //    arrives later inherits it (set_player is what main.cpp does on Open).
+    check("the switch works with no file", ui.practice_mode());
+    ui.set_player(nullptr);
+    ui.run(0.2);
+    check("and the window keeps the mode while nothing is loaded", ui.practice_mode());
+    ui.set_player(&player);
+    ui.run(0.2);
+    check("a player attached later joins the run", player.practice_mode());
+    check_num("at the speed it already had", player.speed(), 0.90);
+
+    push_key(SDLK_F5);
+    ui.run(0.2);
+    check("the button switches the run off again",
+          !ui.practice_mode() && !player.practice_mode());
+    player.toggle_play();
+}
+
 int main(int argc, char** argv) {
     AudioData audio = load_audio(argv[1]);
     test_store();
     test_percents();
     test_player(audio);
     test_ui(audio, argv[1]);
+    test_practice_ui(audio, argv[1]);
     std::printf("%s\n", failures ? "FAILURES" : "all settings checks passed");
     return failures ? 1 : 0;
 }
