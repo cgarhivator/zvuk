@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
 // Headless test for the per-file speed/pitch memory: the JSON store itself, the
-// Player auto-save hooks, the save_speed / save_pitch gating, the remembered
-// window geometry, and clicking the settings panel through the real SDL event
-// path.
+// three percentage settings, the Player auto-save hooks, the save_speed /
+// save_pitch gating, the remembered window geometry, and clicking the settings
+// panel through the real SDL event path.
 //
 // Every Settings object here is pointed at a throwaway file under /tmp so the
 // test never touches ~/.config/zvuk.
@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <unistd.h>
@@ -139,6 +140,100 @@ static void test_store() {
         check("damaged file loads as empty", !s.load() && s.file_count() == 0);
         s.set_speed("test.wav", 2.0);
         check("damaged file is repaired", s.load() && s.file_count() == 1);
+    }
+}
+
+// ------------------------------------------------- the percentage settings
+static void test_percents() {
+    std::printf("Percentage settings\n");
+
+    const std::string path = tmp("-percent.json");
+    {
+        Settings s(path);
+        check("defaults are 3 / 1 / 100",
+              s.speed_step_pct() == 3 && s.practice_step_pct() == 1 &&
+              s.practice_max_pct() == 100);
+        check("an empty store keeps the defaults", !s.load() &&
+               s.speed_step_pct() == 3 && s.practice_max_pct() == 100);
+
+        s.set_speed_step_pct(7);
+        s.set_practice_step_pct(4);
+        s.set_practice_max_pct(140);
+        check("setters hold their values",
+              s.speed_step_pct() == 7 && s.practice_step_pct() == 4 &&
+              s.practice_max_pct() == 140);
+
+        // Out of range is clamped, both ways: the UI can hand over whatever was
+        // typed and read the answer back.
+        s.set_speed_step_pct(0);
+        s.set_practice_step_pct(0);
+        s.set_practice_max_pct(0);
+        check("the low ends of the ranges",
+              s.speed_step_pct() == 1 && s.practice_step_pct() == 1 &&
+              s.practice_max_pct() == 50);
+        s.set_speed_step_pct(999);
+        s.set_practice_step_pct(999);
+        s.set_practice_max_pct(999);
+        check("the high ends of the ranges",
+              s.speed_step_pct() == 10 && s.practice_step_pct() == 5 &&
+              s.practice_max_pct() == 150);
+    }
+
+    {
+        Settings s(path);
+        check("the three settings reload from disk",
+              s.load() && s.speed_step_pct() == 10 &&
+              s.practice_step_pct() == 5 && s.practice_max_pct() == 150);
+    }
+
+    {
+        // Written by hand: decimals round, out-of-range numbers clamp, and a
+        // value that is not a number at all leaves the default in place.
+        std::ofstream f(path);
+        f << "{\"speed_step_pct\": 3.7, \"practice_step_pct\": 99,\n"
+             " \"practice_max_pct\": \"one hundred and ten\"}\n";
+        f.close();
+        Settings s(path);
+        check("a hand-written file loads", s.load());
+        check("3.7 rounds to 4", s.speed_step_pct() == 4);
+        check("99 clamps to 5", s.practice_step_pct() == 5);
+        check("a word falls back to 100", s.practice_max_pct() == 100);
+
+        s.save();
+        Settings repaired(path);
+        check("a repaired file is written back",
+              repaired.load() && repaired.speed_step_pct() == 4 &&
+              repaired.practice_step_pct() == 5 &&
+              repaired.practice_max_pct() == 100);
+    }
+
+    {
+        // A settings file from a build that had none of these keys.
+        std::ofstream f(path);
+        f << "{\"version\": 1, \"save_speed\": true, \"files\": {}}\n";
+        f.close();
+        Settings s(path);
+        check("missing keys keep the defaults",
+              s.load() && s.speed_step_pct() == 3 && s.practice_step_pct() == 1 &&
+              s.practice_max_pct() == 100);
+    }
+
+    {
+        // Practice mode itself is not stored: a ladder needs in/out points, and
+        // a finished run has neither.
+        std::ofstream f(path);
+        f << "{\"practice_mode\": true, \"practice_rep\": 9}\n";
+        f.close();
+        Settings s(path);
+        check("practice mode is not read back", s.load() &&
+               s.practice_step_pct() == 1 && s.practice_max_pct() == 100);
+        s.save();
+        std::ifstream back(path);
+        std::string text((std::istreambuf_iterator<char>(back)),
+                         std::istreambuf_iterator<char>());
+        check("practice mode is not written back",
+              text.find("practice_mode") == std::string::npos &&
+              text.find("practice_rep") == std::string::npos);
     }
 }
 
@@ -406,6 +501,7 @@ static void test_ui(const AudioData& audio, const std::string& title) {
 int main(int argc, char** argv) {
     AudioData audio = load_audio(argv[1]);
     test_store();
+    test_percents();
     test_player(audio);
     test_ui(audio, argv[1]);
     std::printf("%s\n", failures ? "FAILURES" : "all settings checks passed");

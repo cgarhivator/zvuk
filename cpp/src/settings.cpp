@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
 #include "settings.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -268,6 +270,16 @@ std::string number_text(double v) {
     return buf;
 }
 
+// One optional whole-percent field of the top-level object, rounded and kept
+// inside `lo..hi`.  A hand-written 3.7 becomes 4; a string, a null, or an absurd
+// number leaves the setting at the default it started with.
+int read_percent(const Value& root, const char* name, int lo, int hi, int fallback) {
+    const Value* v = root.member(name);
+    if (!v || v->kind != Value::kNumber || v->number <= -1e9 || v->number >= 1e9)
+        return fallback;
+    return std::max(lo, std::min(hi, static_cast<int>(std::lround(v->number))));
+}
+
 }  // namespace
 
 std::string Settings::default_path() {
@@ -297,6 +309,9 @@ bool Settings::load() {
     last_dir_.clear();
     remember_window_ = false;
     window_ = Window{};
+    speed_step_pct_ = kDefaultSpeedStepPct;
+    practice_step_pct_ = kDefaultPracticeStepPct;
+    practice_max_pct_ = kDefaultPracticeMaxPct;
     if (path_.empty())
         return false;
 
@@ -345,6 +360,16 @@ bool Settings::load() {
                 window_.has_position = v->boolean;
     }
 
+    // The three percentage settings, each clamped into its own range.  Practice
+    // mode itself is not stored: its ladder and repetition count only make sense
+    // next to in/out points that a finished run no longer has.
+    speed_step_pct_ = read_percent(root, "speed_step_pct", kMinSpeedStepPct,
+                                   kMaxSpeedStepPct, kDefaultSpeedStepPct);
+    practice_step_pct_ = read_percent(root, "practice_step_pct", kMinPracticeStepPct,
+                                      kMaxPracticeStepPct, kDefaultPracticeStepPct);
+    practice_max_pct_ = read_percent(root, "practice_max_pct", kMinPracticeMaxPct,
+                                     kMaxPracticeMaxPct, kDefaultPracticeMaxPct);
+
     if (const Value* files = root.member("files"); files && files->kind == Value::kObject) {
         for (const auto& kv : files->members) {
             if (kv.first.empty() || kv.second.kind != Value::kObject)
@@ -382,6 +407,11 @@ bool Settings::save() {
         out += "  \"last_dir\": \"" + json_escape(last_dir_) + "\",\n";
     out += std::string("  \"remember_window\": ") +
            (remember_window_ ? "true" : "false") + ",\n";
+    // Always written: unlike last_dir or the window box, these have a default
+    // rather than an "unset" state, and writing them keeps the file readable.
+    out += "  \"speed_step_pct\": " + std::to_string(speed_step_pct_) + ",\n";
+    out += "  \"practice_step_pct\": " + std::to_string(practice_step_pct_) + ",\n";
+    out += "  \"practice_max_pct\": " + std::to_string(practice_max_pct_) + ",\n";
     // Same idea as last_dir: no geometry at all is left out rather than written
     // as a meaningless 0x0 box.
     if (window_.width > 0 && window_.height > 0) {
@@ -582,6 +612,57 @@ void Settings::set_window(int x, int y, int width, int height, bool has_position
             height == window_.height && has_position == window_.has_position)
             return;   // nothing changed: no rewrite
         window_ = Window{x, y, width, height, has_position};
+    }
+    save();
+}
+
+// The three percentage settings.  Each clamps what it is given, so the UI can
+// hand over whatever was typed and then read the value back; an unchanged value
+// is not written again.
+int Settings::speed_step_pct() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return speed_step_pct_;
+}
+
+void Settings::set_speed_step_pct(int pct) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        pct = std::max(kMinSpeedStepPct, std::min(kMaxSpeedStepPct, pct));
+        if (pct == speed_step_pct_)
+            return;   // nothing changed: no rewrite
+        speed_step_pct_ = pct;
+    }
+    save();
+}
+
+int Settings::practice_step_pct() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return practice_step_pct_;
+}
+
+void Settings::set_practice_step_pct(int pct) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        pct = std::max(kMinPracticeStepPct, std::min(kMaxPracticeStepPct, pct));
+        if (pct == practice_step_pct_)
+            return;   // nothing changed: no rewrite
+        practice_step_pct_ = pct;
+    }
+    save();
+}
+
+int Settings::practice_max_pct() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return practice_max_pct_;
+}
+
+void Settings::set_practice_max_pct(int pct) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        pct = std::max(kMinPracticeMaxPct, std::min(kMaxPracticeMaxPct, pct));
+        if (pct == practice_max_pct_)
+            return;   // nothing changed: no rewrite
+        practice_max_pct_ = pct;
     }
     save();
 }

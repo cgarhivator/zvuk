@@ -21,6 +21,10 @@
 //     directory shares its stored speed/pitch.
 //   * last_dir remembers the folder of the last file opened, so the "Open"
 //     picker already starts where the previous file was.
+//   * speed_step_pct is how many percentage points one '+' or '-' press moves;
+//     practice_step_pct / practice_max_pct are the practice mode's ramp and its
+//     ceiling.  Practice speeds themselves are transient and never stored: the
+//     entries keep only what the last manual speed of a file was.
 //   * remember_window decides whether the window position and size are kept
 //     across runs; window holds what was last kept.
 class Settings {
@@ -45,6 +49,16 @@ public:
 
     Settings() : path_(default_path()) {}
     explicit Settings(std::string path) : path_(std::move(path)) {}
+
+    // The ranges the three percentage settings live in.  Values read from a
+    // settings file -- hand-edited, or written by another build -- are clamped
+    // back into these, so every getter can be trusted by the UI and the player.
+    static constexpr int kDefaultSpeedStepPct = 3;
+    static constexpr int kMinSpeedStepPct = 1, kMaxSpeedStepPct = 10;
+    static constexpr int kDefaultPracticeStepPct = 1;
+    static constexpr int kMinPracticeStepPct = 1, kMaxPracticeStepPct = 5;
+    static constexpr int kDefaultPracticeMaxPct = 100;
+    static constexpr int kMinPracticeMaxPct = 50, kMaxPracticeMaxPct = 150;
 
     // ~/.config/<app>/settings.json, or $XDG_CONFIG_HOME/<app>/settings.json.
     static std::string default_path();
@@ -98,6 +112,16 @@ public:
     Window window() const;
     void set_window(int x, int y, int width, int height, bool has_position);
 
+    // How many percentage points one '+' or '-' press moves the speed, and the
+    // practice mode's ramp (points gained per loop repetition) and ceiling.
+    // Each setter clamps to the matching kMin/kMax pair, records, and writes.
+    int speed_step_pct() const;
+    void set_speed_step_pct(int pct);   // records then writes
+    int practice_step_pct() const;
+    void set_practice_step_pct(int pct);
+    int practice_max_pct() const;
+    void set_practice_max_pct(int pct);
+
     size_t file_count() const;
 
     // Stored entries, name order: for the settings panel.
@@ -110,6 +134,9 @@ private:
     std::string last_dir_;
     bool remember_window_ = false;
     Window window_;
+    int speed_step_pct_ = kDefaultSpeedStepPct;
+    int practice_step_pct_ = kDefaultPracticeStepPct;
+    int practice_max_pct_ = kDefaultPracticeMaxPct;
     std::map<std::string, Entry> files_;
     mutable std::mutex mtx_;
 };
