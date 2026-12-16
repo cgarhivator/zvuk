@@ -13,11 +13,11 @@ and `-` (with `Ctrl` for pitch) change speed and pitch, and **F1** lists the key
 ```
 
 Run it without a file and the window still opens - empty, waiting for the **Open**
-button (next to **Settings**, in the panel at the bottom right) or **Ctrl+O**, which
-ask the desktop's own file dialog (zenity or kdialog, whichever is installed) and
-start it in the folder the last file came from.  Nothing is linked for that: the
-dialog is a short-lived child process, and if no such tool exists the window says
-so instead of failing.
+button (next to **Practice** and **Settings**, in the panel at the bottom right) or
+**Ctrl+O**, which ask the desktop's own file dialog (zenity or kdialog, whichever is
+installed) and start it in the folder the last file came from.  Nothing is linked
+for that: the dialog is a short-lived child process, and if no such tool exists the
+window says so instead of failing.
 
 **The name lives in one line.** `src/appinfo.h` defines `kAppName = "Zvuk"`: the
 window title is `Zvuk - <file>`, and `CMakeLists.txt` reads that same constant to
@@ -278,19 +278,24 @@ including the details that used to differ between builds.
 | `0` / `Num 0` | Reset speed to 1.00× and pitch to 0 semitones |
 | `Mouse wheel` | Zoom in / out around the cursor |
 | `Middle drag` | Pan the timeline |
-| `+` / `-` | Speed ±3 percentage points from 1.00× (clamped to 0.25×–4.00×) |
+| `+` / `-` | Speed ± one step from 1.00× — 3 percentage points by default, `1`–`10` in the settings panel (clamped to 0.25×–4.00×) |
 | `Ctrl` + `+` / `-` | Pitch ±1 semitone (clamped to ±24) |
 | `Ctrl` + `Shift` + `+` / `-` | Fine pitch, ±10 cents |
 | `I` / `O` | Loop-in / loop-out at the playhead |
 | `P` | Clear loop points |
+| `F5` | Practice mode on / off (the same as the **Practice** button) |
 | `F1` | Toggle the help overlay (moved here from `H`) |
 | `S` | Toggle the settings panel (per-file speed/pitch saving, remembered window) |
 | `W` | Remember window position and size, on / off (the same as the panel's **Remember window** row) |
 | `PageUp` / `PageDown` | Window scale ×1.10 / ÷1.10 |
-| `Esc` | Close the settings panel if it is open, otherwise quit (`Esc` also quits while the help overlay is open) |
+| click a settings number, then digits | Type a new value: `Enter` saves it, `Tab` saves it and moves to the next row, `Backspace` deletes a digit |
+| click a settings row's `-` / `+` box | Move that row by one, clamped to its range |
+| `Esc` | Cancel a number being typed, else close the settings panel, else quit (`Esc` also quits while the help overlay is open) |
 
-**Speed steps** — each `+` or `-` moves by a fixed 0.03 measured from 1.00×, not
-by 3% of whatever the speed currently is:
+**Speed steps** — each `+` or `-` moves by a fixed step measured from 1.00×, not
+by a percentage of whatever the speed currently is.  The step is the **Speed
+step %** row of the settings panel (an integer from 1 to 10, 3 by default), so
+with the default:
 
 ```
 + : 1.00  1.03  1.06  1.09 ... 3.94  3.97  4.00  4.00 ...
@@ -299,7 +304,10 @@ by 3% of whatever the speed currently is:
 
 So 100 `+` presses reach 4.00× from the start, and pressing `-` the same number
 of times lands back on exactly 1.00× (no drift, because the value is snapped to
-that grid on every press).
+that grid on every press).  The grid is anchored at 1.00 with the step currently
+in use: change **Speed step %** to 5 and the reachable values become 1.00, 1.05,
+1.10 … (1.11 is never one of them), which is also what a **practice** ramp of the
+same size walks through.
 
 **Speed / pitch reset** — `0` (main row) or numpad `0` puts the speed back to
 1.00× and the pitch back to 0 semitones from wherever the two ladders currently
@@ -315,12 +323,51 @@ are, and the `+` / `-` ladders then continue from 1.00×. The implementation is
 * Auto-looping still needs both `I` and `O`. With only `I` set, playback stops at
   the end of the file — but the next `Space` restarts from the loop-in point.
 
+**Practice mode** — the **Practice** button (between **Open** and **Settings**) or
+`F5` turns it on, for training a passage by repeating it ever so slightly faster.
+While it is on and both loop points are set, each repetition of that segment plays
+a little faster than the one before it:
+
+* the ramp starts from the speed you had just set, and every wrap adds the
+  **Practice step %** row (an integer from 1 to 5, 1 by default);
+* it stops climbing at **Practice max %** (50–150, 100 by default), and a cap below
+  the speed you started from simply holds that speed;
+* the bottom-left readout counts the repetitions — `PRACTICE: rep 7` while it runs,
+  `PRACTICE: -` while it does not, starting from rep 1;
+* a wrap at the end of the file counts too, so with only one loop point the whole
+  file ramps.  With no loop point at all the mode waits: nothing ramps until both
+  points are set, and setting or clearing them restarts the ladder at rep 1.
+
+The ramp lives in `Player` (`set_practice()`, `practice_rep()`, `manual_speed()`)
+and is **transient**: the speeds it produces are never written to the per-file
+settings entry even when **Save speed** is on, and the mode itself is not
+remembered between runs.  `manual_speed()` is the speed you asked for — what the
+next `+` or `-` continues from and what gets saved — while `speed()` is the ramped
+speed actually playing, which is what the `SPEED:` line in the bottom-left readout
+shows.
+Pressing `+` or `-`, pressing `0`, or turning the mode off and on again restarts the
+ladder from that speed; `r` and clicking the waveform leave the ladder where it is.
+
 ## Settings
 
 Press `S` (or the **Settings** button in the bottom-right panel) for a small panel:
-three toggles — **Save speed**, **Save pitch**, **Remember window** — and a
-**Reset all saved speeds and pitches** button.  `W` flips the window toggle without
-opening the panel.
+three toggles — **Save speed**, **Save pitch**, **Remember window** — three numbers,
+each with a `[-]` `[+]` pair beside it — and a **Reset all saved speeds and
+pitches** button.  `W` flips the window toggle without opening the panel.
+
+| row | range | default | what it decides |
+|---|---|---|---|
+| **Speed step %** | 1–10 | 3 | how far one `+` or `-` moves the speed |
+| **Practice step %** | 1–5 | 1 | how much a practice repetition adds |
+| **Practice max %** | 50–150 | 100 | the speed a practice ramp stops at |
+
+A number row is edited by clicking it: a caret appears, you type up to three
+digits, and `Enter` or `Tab` commits the value clamped into its range.  Clicking
+another row, pressing `S`, or clicking outside the panel commits it first;
+`Escape` drops the edit only and leaves the panel open.  The `[-]` `[+]` boxes step
+the same value by one and dim when it reaches an end of its range.  Changing **the
+two practice rows while a practice run is going** applies from the next repetition
+on — the one playing now is left alone.
 
 * The store is one JSON file: `~/.config/zvuk/settings.json` (`$XDG_CONFIG_HOME`
   is honoured, `--settings-path <file>` redirects it):
@@ -330,6 +377,9 @@ opening the panel.
     "version": 1,
     "save_speed": false,
     "save_pitch": true,
+    "speed_step_pct": 3,
+    "practice_step_pct": 1,
+    "practice_max_pct": 100,
     "last_dir": "/home/you/music",
     "remember_window": true,
     "window": {"x": 240, "y": 180, "width": 1440, "height": 720, "has_position": true},
@@ -341,7 +391,9 @@ opening the panel.
 
   `last_dir` and `window` are left out entirely when there is nothing to remember,
   which is also how a store written before those settings existed reads: an absent
-  key is a default, not a broken file.
+  key is a default, not a broken file.  The three percentages are the exception:
+  they are always written, and a value out of range reads back clamped, so a
+  hand-edited file cannot put the player somewhere the keys could not take it.
 
 * Each file is keyed by its **name**, not its full path, so the same song found in
   another folder keeps its speed and pitch.
@@ -352,7 +404,9 @@ opening the panel.
 * On open, a stored value is applied only if its toggle is on, and the `+` / `-`
   ladders continue from it.
 * Speed saving is **off** by default, pitch saving is **on** (speed is the easier
-  one to change by accident while listening).
+  one to change by accident while listening).  Practice is not part of that: the
+  mode starts off at every launch, and the speeds a practice ramp produced are
+  never written — the stored entry keeps the speed you set with `+` / `-`.
 * **Remember window** is off by default.  Turning it on writes the window's size
   and place as they are at that moment; moving or resizing it afterwards writes
   again (a burst of drag events collapses to one write), turning it off drops what
@@ -400,22 +454,24 @@ column, and the description or hint beside it.  Nothing is stretched to fit - a
 window too small for a line clips the tail of that line instead of squeezing it, and
 the gaps between columns give way before any text loses pixels.
 
-* The help table lists its 17 shortcuts in **one column** when that column fits the
+* The help table lists its 18 shortcuts in **one column** when that column fits the
   window at its natural width, and splits into **two columns** when the window is
   too narrow or too short for it (the default 1440x720 window takes one column; the
   1440x540 window a 1920x1080 screen gets takes two).
-* The settings panel's rows are `label  ON/OFF  hint`, the panel as wide as the
-  widest of the three, so a hint such as "auto-saves every speed change" is drawn at
-  the width its own text measures.
+* The settings panel's rows are `label  ON/OFF  hint` for a toggle and
+  `label  4  [-] [+]  hint` for a number, the panel as wide as the widest of the
+  columns, so a hint such as "auto-save speed" is drawn at the width its own text
+  measures.
 
 Neither panel is ever wider than the window it is drawn in.  A help table that does
 not fit gives up its gaps first - 20 px between a key and its description and 20 px
 between two columns, never below 8 and 10 - and only then the tails of the longest
-descriptions; at the 600x400 minimum window the 17 shortcuts cannot all keep their
+descriptions; at the 600x400 minimum window the 18 shortcuts cannot all keep their
 natural width, so some tails clip there.  A window too short for the table simply
-ends the column where the box ends.  The settings panel keeps its labels and its
-`ON`/`OFF` values whole and lets the hint column take the loss, which is what
-`settings_columns_for()` reports as `hint_room`.
+ends the column where the box ends.  The settings panel keeps its labels and their
+values whole and lets the hint column take the loss, which is what
+`settings_columns_for()` reports as `hint_room`.  The `[-]` `[+]` boxes are 33 px
+each and never give way: they belong to the value column, not to the hint.
 
 `help_layout_for()`, `settings_columns_for()` and `modal_box_for()` in `src/ui.cpp`
 hold that layout as free functions, which `tests/src/helpcheck.cpp` checks over a
@@ -475,8 +531,8 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/zvuk song.wav \
 | `src/appicon.{h,cpp}` | the 64x64 RGBA window icon as a byte array, generated by `make_icons.sh` and set with `SDL_SetWindowIcon` |
 | `src/decoder.{h,cpp}` | WAV/MP3 → interleaved float frames plus a channel count; peak-normalised with headroom, more than two channels folded to stereo (dr_wav, minimp3) |
 | `src/stretcher.{h,cpp}` | Rubber Band real-time C API wrapper: one planar buffer per channel |
-| `src/player.{h,cpp}` | feeder thread, output chunk queue, miniaudio device / pump fallback, speed-pitch-loop-seek state, settings auto-save |
-| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, `last_dir`, the `remember_window` toggle and stored window geometry, reset |
+| `src/player.{h,cpp}` | feeder thread, output chunk queue, miniaudio device / pump fallback, speed-pitch-loop-seek state, the practice ramp, settings auto-save |
+| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, the speed-step and practice-step/max percentages, `last_dir`, the `remember_window` toggle and stored window geometry, reset |
 | `src/filepicker.{h,cpp}` | the system file dialog: finds zenity or kdialog (or `$ZVUK_FILE_PICKER`), builds the command line starting at the folder of the file that was open, reads the answer back, empty for a cancel or for a machine with no picker |
 | `src/waveform.{h,cpp}` | per-pixel min/max sample buckets for the visible window |
 | `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the Open button and the file it hands to the loader, the default window size and the remembered geometry, the window icon |

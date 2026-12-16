@@ -6,7 +6,10 @@
 A waveform player that changes speed and pitch while you listen.  The whole file
 is drawn as a waveform, clicking it seeks, `+`/`-` change speed and `Ctrl`+`+`/`-`
 change pitch, `S` opens Settings, **F1** lists the keys.  Speed goes from 0.25x to
-4x in 3% steps and keeps the pitch; pitch goes in semitones and keeps the length.
+4x, in a step you set in Settings (3% by default), and keeps the pitch; pitch goes
+in semitones and keeps the length.  **Practice** mode (`F5`, or the button between
+**Open** and **Settings**) then repeats a looped segment a little faster each time,
+from the speed you set up to a cap you set.
 Both are heard within tens of milliseconds, because the Rubber Band time-stretcher
 is driven in real time rather than as an offline render.  `.wav` and `.mp3`, mono
 or stereo.  Pass a file to open it, or run the program on its own and open one from
