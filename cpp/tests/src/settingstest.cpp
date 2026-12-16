@@ -13,9 +13,12 @@
 #include "ui.h"
 
 #include <SDL.h>
+#include <sys/stat.h>
+
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -35,6 +38,15 @@ static void check_num(const char* what, double got, double want) {
     bool ok = std::fabs(got - want) < 1e-9;
     if (!ok) ++failures;
     std::printf("  %-30s got %7.3f want %7.3f %s\n", what, got, want,
+                ok ? "OK" : "FAIL");
+}
+
+// For a number that only has to land close: a loop point is marked at the position
+// the player holds, and the position is measured in samples of a running clock.
+static void check_near(const char* what, double got, double want, double tol) {
+    bool ok = std::fabs(got - want) <= tol;
+    if (!ok) ++failures;
+    std::printf("  %-30s got %7.3f want %7.3f +/- %.3f %s\n", what, got, want, tol,
                 ok ? "OK" : "FAIL");
 }
 
@@ -668,8 +680,8 @@ static void test_ui(const AudioData& audio, const std::string& title) {
 }
 
 // ------------------------------------------------- practice mode in the window
-// The button, F5, and what the ladder does to a real loop while the window is
-// open.  The ladder only climbs when the player really wraps a segment, so this
+// The button, the p key, and what the ladder does to a real loop while the window
+// is open.  The ladder only climbs when the player really wraps a segment, so this
 // pumps consume() by hand, exactly as the sound card would.
 static void test_practice_ui(const AudioData& audio, const std::string& title) {
     std::printf("Practice mode in the window\n");
@@ -685,14 +697,14 @@ static void test_practice_ui(const AudioData& audio, const std::string& title) {
     player.attach_settings(&settings, Settings::key_for(title));
     Ui ui(player, settings, title);
 
-    // 1. The button sits between "Open" and "Settings", and both switches light
-    //    the same mode.
+    // 1. The button sits between "Load" and "Settings", and both switch the same
+    //    mode.
     ui.run(0.2);
-    const SDL_Rect open = ui.open_button(), prac = ui.practice_button(),
+    const SDL_Rect load = ui.load_button(), prac = ui.practice_button(),
                    modal = ui.settings_button();
     check("the practice button is laid out", prac.w > 0 && prac.h > 0);
     check("it sits between the other two",
-          open.x < prac.x && prac.x < modal.x);
+          load.x < prac.x && prac.x < modal.x);
     check("practice starts off", !ui.practice_mode() && !player.practice_mode());
 
     SDL_Rect c = center_of(prac);
@@ -700,13 +712,13 @@ static void test_practice_ui(const AudioData& audio, const std::string& title) {
     ui.run(0.2);
     check("clicking the button switches it on", ui.practice_mode() && player.practice_mode());
 
-    push_key(SDLK_F5);
+    push_key(SDLK_p);
     ui.run(0.2);
-    check("F5 switches it off", !ui.practice_mode() && !player.practice_mode());
+    check("p switches it off", !ui.practice_mode() && !player.practice_mode());
 
-    push_key(SDLK_F5);
+    push_key(SDLK_p);
     ui.run(0.2);
-    check("F5 switches it back on", ui.practice_mode() && player.practice_mode());
+    check("p switches it back on", ui.practice_mode() && player.practice_mode());
 
     // 2. A segment, a chosen speed, and the space bar: the run plays at the speed
     //    it was switched on at, then one rung per repetition.  The chosen speed is
@@ -843,11 +855,11 @@ static void test_practice_ui(const AudioData& audio, const std::string& title) {
 
     // 7. Switching practice off hands back the chosen speed; switching it on
     //    again starts at rep 1 from there.
-    push_key(SDLK_F5);
+    push_key(SDLK_p);
     ui.run(0.2);
     check_num("switching off hands back the chosen speed", player.speed(), 0.90);
     check("the window has no repetition to show", ui.practice_rep() == 0);
-    push_key(SDLK_F5);
+    push_key(SDLK_p);
     ui.run(0.2);
     check_num("switching on starts from the chosen speed", player.speed(), 0.90);
     check("at rep 1", ui.practice_rep() == 1);
@@ -878,10 +890,140 @@ static void test_practice_ui(const AudioData& audio, const std::string& title) {
     check("a player attached later joins the run", player.practice_mode());
     check_num("at the speed it already had", player.speed(), 0.90);
 
-    push_key(SDLK_F5);
+    push_key(SDLK_p);
     ui.run(0.2);
-    check("the button switches the run off again",
+    check("p switches the run off again",
           !ui.practice_mode() && !player.practice_mode());
+    player.toggle_play();
+}
+
+// 7. The keys the bottom panel names: L loads a file, I and O mark the loop, K and
+//    Backspace clear it, p runs practice mode.  The keys the renamed buttons used to
+//    answer to (Ctrl+O, F5) are free now.
+//
+// A key press is answered on the frame that dequeues it, so every step here pumps
+// after it: a seek has to land in the player before the key that reads the position
+// runs, and a modifier has to still be down when the key is read.
+static void test_key_moves(const AudioData& audio, const std::string& title) {
+    std::printf("\nLoad, loop and practice keys\n");
+
+    const std::string path = tmp("-keys.json");
+    Settings settings(path);
+    Player player(audio, /*no_audio=*/true, /*internal_pump=*/false);
+    player.attach_settings(&settings, Settings::key_for(title));
+    Ui ui(player, settings, title);
+
+    auto press = [&](int key) {
+        push_key(static_cast<SDL_Keycode>(key));
+        ui.run(0.2);
+    };
+
+    ui.run(0.2);
+    check("the window has a file", ui.has_file());
+    check("and has nothing to say at rest", ui.status_message().empty());
+
+    // Ctrl+O and F5 were the Open and Practice keys.  They are unassigned now, and
+    // Ctrl+O in particular must not fall through to plain 'o' (loop out): with the
+    // modifier held it is the whole shortcut, and the loop stays clear.  handle_key
+    // reads the modifier off the keyboard state, so it is held across the run.
+    SDL_SetModState(KMOD_LCTRL);
+    press(SDLK_o);
+    SDL_SetModState(KMOD_NONE);
+    check("Ctrl+O loads nothing", ui.status_message().empty());
+    check("  and does not mark a loop out point", !player.loop_end().has_value());
+    check("  and does not mark a loop in point", !player.loop_start().has_value());
+
+    press(SDLK_F5);
+    check("F5 does not switch practice on", !ui.practice_mode() && !player.practice_mode());
+
+    // I and O still mark the loop points, at the position held when they are
+    // pressed; K clears both, and Backspace is the same key for the same thing.
+    player.seek(1.0);
+    ui.run(0.2);
+    press(SDLK_i);
+    check("I marks the loop in point", player.loop_start().has_value());
+    check_near("  at the position held", player.loop_start().value_or(-1.0), 1.0, 0.1);
+
+    player.seek(2.5);
+    ui.run(0.2);
+    press(SDLK_o);
+    check("O marks the loop out point", player.loop_end().has_value());
+    check_near("  at the position held", player.loop_end().value_or(-1.0), 2.5, 0.1);
+    check("  and the two points make a segment",
+          player.loop_start().value_or(-1.0) < player.loop_end().value_or(-2.0));
+
+    press(SDLK_k);
+    check("K clears both points",
+          !player.loop_start().has_value() && !player.loop_end().has_value());
+
+    player.seek(1.0);
+    ui.run(0.2);
+    press(SDLK_i);
+    player.seek(2.0);
+    ui.run(0.2);
+    press(SDLK_o);
+    check("the segment can be marked again",
+          player.loop_start().has_value() && player.loop_end().has_value());
+    press(SDLK_BACKSPACE);
+    check("Backspace clears it the same way",
+          !player.loop_start().has_value() && !player.loop_end().has_value());
+
+    // Backspace is only a clear key while a number is not being typed: with the
+    // cursor in a settings row it edits the digits instead.
+    player.seek(1.0);
+    ui.run(0.2);
+    press(SDLK_i);
+    player.seek(2.0);
+    ui.run(0.2);
+    press(SDLK_o);
+    push_key(SDLK_s);
+    ui.run(0.2);
+    click_row(ui, Ui::kRowSpeedStep);
+    type_digits("12");
+    ui.run(0.2);
+    press(SDLK_BACKSPACE);
+    check("Backspace while typing edits the number",
+          ui.settings_open() && player.loop_start().has_value() &&
+          player.loop_end().has_value());
+    press(SDLK_RETURN);
+    check("Enter commits what is left of it", settings.speed_step_pct() == 1);
+    press(SDLK_s);
+    check("and the panel closes on s", !ui.settings_open());
+
+    press(SDLK_p);
+    check("p switches practice on", ui.practice_mode() && player.practice_mode());
+    press(SDLK_p);
+    check("and off again", !ui.practice_mode() && !player.practice_mode());
+
+    // L is the load key.  It asks the desktop for a file, so here it gets a stand-in
+    // dialog that closes without choosing anything -- exactly what a cancelled picker
+    // answers (one value on stdout, non-zero exit).  The window keeps the file, the
+    // loop and the speed it had; the dialog's own arguments are what proves the key
+    // reached the Load path.
+    const std::string args_log = tmp("-picker-args.txt");
+    const std::string picker = tmp("-picker.sh");
+    {
+        std::ofstream f(picker);
+        f << "#!/bin/sh\necho \"$*\" > " << args_log << "\nexit 1\n";
+        f.close();
+        chmod(picker.c_str(), 0755);
+        setenv("ZVUK_FILE_PICKER", picker.c_str(), 1);
+    }
+    press(SDLK_l);
+    std::string asked;
+    for (int i = 0; i < 30 && asked.empty(); ++i) {
+        std::ifstream f(args_log);
+        asked.assign((std::istreambuf_iterator<char>(f)),
+                     std::istreambuf_iterator<char>());
+        if (asked.empty())
+            ui.run(0.1);
+    }
+    unsetenv("ZVUK_FILE_PICKER");
+    check("L asks for a file", asked.find("--file-selection") != std::string::npos);
+    check("  and keeps the one it had", ui.has_file());
+    check("  keeps the loop points too",
+          player.loop_start().has_value() && player.loop_end().has_value());
+
     player.toggle_play();
 }
 
@@ -892,6 +1034,7 @@ int main(int argc, char** argv) {
     test_player(audio);
     test_ui(audio, argv[1]);
     test_practice_ui(audio, argv[1]);
+    test_key_moves(audio, argv[1]);
     std::printf("%s\n", failures ? "FAILURES" : "all settings checks passed");
     return failures ? 1 : 0;
 }

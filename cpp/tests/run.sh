@@ -146,7 +146,7 @@ fi
 
 # The two ways the program starts, end to end through cpp/build/zvuk: with a file
 # named on the command line, and without one (an empty window, then the same file
-# through the dialog behind the "Open" button).
+# through the dialog behind the "Load" button).
 if ! sh "$TESTS/appcheck.sh"; then
     STATUS=1
 fi

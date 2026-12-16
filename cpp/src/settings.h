@@ -19,7 +19,7 @@
 //     in the file for when it is turned back on.
 //   * entries are keyed by the file *name* only: the same basename in another
 //     directory shares its stored speed/pitch.
-//   * last_dir remembers the folder of the last file opened, so the "Open"
+//   * last_dir remembers the folder of the last file opened, so the "Load"
 //     picker already starts where the previous file was.
 //   * speed_step_pct is how many percentage points one '+' or '-' press moves;
 //     practice_step_pct / practice_max_pct are the practice mode's ramp and its
@@ -94,7 +94,7 @@ public:
     void set_save_speed(bool on);   // records then writes
     void set_save_pitch(bool on);
 
-    // Directory the "Open" file picker starts in, remembered across runs.  Empty
+    // Directory the "Load" file picker starts in, remembered across runs.  Empty
     // when no file has been opened yet: the picker tool then picks its own
     // starting directory.
     std::string last_dir() const;

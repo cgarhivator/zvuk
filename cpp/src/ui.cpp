@@ -139,7 +139,7 @@ Ui::Ui(Player& player, Settings& settings, const std::string& title)
 }
 
 // The same window with nothing loaded: draw() shows an empty waveform area and
-// the "Open" button is what fills it in.
+// the "Load" button is what fills it in.
 Ui::Ui(Settings& settings, const std::string& title)
     : player_(nullptr), settings_(&settings) {
     init(title);
@@ -441,7 +441,7 @@ void Ui::toggle_remember_window() {
         settings_->set_window(0, 0, 0, 0, false);
 }
 
-// The "Practice" button and F5.  The ladder itself lives in the Player: this
+// The "Practice" button and the `p` key.  The ladder lives in the Player: this
 // records that the user asked for it, which is what the button and the
 // "PRACTICE:" line show, and hands the request to the player when there is one.
 // With no file loaded there is nothing to ramp, but the button still reads ON,
@@ -706,10 +706,6 @@ void Ui::handle_key(const SDL_Event& e) {
             if (show_help_)
                 show_settings_ = false;  // one modal at a time
             break;
-        case SDLK_F5:
-            // Practice mode.  The same switch as the button in the bottom panel.
-            toggle_practice();
-            break;
         case SDLK_s:
             show_settings_ = !show_settings_;
             if (show_settings_)
@@ -732,15 +728,26 @@ void Ui::handle_key(const SDL_Event& e) {
                 player_->mark_loop_start();
             break;
         case SDLK_o:
-            // Ctrl+O asks the desktop for another file; plain o marks the loop end.
+            // o alone marks the loop end.  Ctrl+O used to be the load shortcut;
+            // Ctrl is swallowed here so that `o` does not fire while it is held.
             if (ctrl)
-                request_open_file();
-            else if (player_)
+                break;
+            if (player_)
                 player_->mark_loop_end();
             break;
-        case SDLK_p:
+        case SDLK_k:
+        case SDLK_BACKSPACE:
+            // The two names for the same thing: drop both loop points.
             if (player_)
                 player_->clear_loop();
+            break;
+        case SDLK_l:
+            // The same path the "Load" button in the bottom panel takes.
+            request_open_file();
+            break;
+        case SDLK_p:
+            // Practice mode.  The same switch as the button in the bottom panel.
+            toggle_practice();
             break;
         case SDLK_r:
             if (player_)
@@ -792,7 +799,7 @@ void Ui::draw() {
         draw_waveform();
     } else {
         SDL_Texture* title = text(font_bold_, "No file loaded", rgb(120, 180, 255));
-        SDL_Texture* hint = text(font_, "Open one with Ctrl+O or the button below",
+        SDL_Texture* hint = text(font_, "Load one with L or the button below",
                                  rgb(150, 150, 160));
         for (const std::pair<SDL_Texture*, int> item :
              {std::make_pair(title, mid - 44), std::make_pair(hint, mid - 10)}) {
@@ -891,7 +898,7 @@ void Ui::draw() {
     }
 
     // Bottom right of the panel, right to left: the help hint, then the three
-    // buttons - Settings, Practice, Open.  Each is measured so the boxes sit to
+    // buttons - Settings, Practice, Load.  Each is measured so the boxes sit to
     // the left of the hint, and every box is kept for click hit-testing in run().
     {
         bool picking = request_ && request_->open.load(std::memory_order_acquire);
@@ -904,7 +911,7 @@ void Ui::draw() {
             text(font_bold_, "Settings", lit),
             text(font_bold_, "Practice", practice_on_ ? dark : lit),
             // Dimmed while the file dialog is up, which is the only time it is busy.
-            text(font_bold_, picking ? "Opening..." : "Open",
+            text(font_bold_, picking ? "Loading..." : "Load",
                  picking ? rgb(90, 120, 165) : lit),
         };
         const bool filled[3] = {false, practice_on_, false};
@@ -929,7 +936,7 @@ void Ui::draw() {
 
         // The same padding and gap for all three buttons.
         const int pad_x = 10, pad_y = 5, gap = 24;
-        SDL_Rect* out[3] = {&settings_button_, &practice_button_, &open_button_};
+        SDL_Rect* out[3] = {&settings_button_, &practice_button_, &load_button_};
         int x_right = x_help;
         for (int i = 0; i < 3; ++i) {
             SDL_Rect box{x_right - width_of[i] - 2 * pad_x - gap, y_text - pad_y,
@@ -1075,7 +1082,7 @@ void Ui::finish_open_file() {
 }
 
 // Read `path` through the loader main.cpp installed and attach what it builds:
-// the end result of the "Open" button, Ctrl+O, and the tests.  An empty `path`
+// the end result of the "Load" button, the L key, and the tests.  An empty `path`
 // asks the desktop instead, which is asynchronous and lands through
 // finish_open_file().
 bool Ui::open_file(const std::string& path, std::string& error) {
@@ -1124,7 +1131,7 @@ void Ui::draw_help_overlay() {
                                    : Settings::kDefaultPracticeMaxPct;
     const Shortcut shortcuts[] = {
         {"SPACE", "Play / Pause"},
-        {"Ctrl + O", "Open another file (or the Open button)"},
+        {"L", "Load a different file (or the Load button)"},
         {"PageUp / PageDown", "Resize window scale +/- 5%"},
         {"Left Click", "Seek to position"},
         {"R", "Reset position (to loop-in if set)"},
@@ -1134,9 +1141,9 @@ void Ui::draw_help_overlay() {
         {"+ / -", "Speed +/- " + std::to_string(step_pct) + "% steps (0.25-4.00x)"},
         {"Ctrl + (+/-)", "Pitch up / down (1 semitone)"},
         {"Ctrl + Shift + (+/-)", "Fine pitch (10 cents)"},
-        {"I / O", "Set Loop-In / Loop-Out points"},
-        {"P", "Clear loop points"},
-        {"F5", "Practice: +" + std::to_string(prac_step) + "% per rep, cap " +
+        {"I / O", "Mark the loop in / out points"},
+        {"K / Backspace", "Clear the loop points"},
+        {"P", "Practice: +" + std::to_string(prac_step) + "% per rep, cap " +
                std::to_string(prac_max) + "%"},
         {"F1", "Toggle this help menu"},
         {"S", "Open / close the settings panel"},
@@ -1504,11 +1511,11 @@ void Ui::draw_settings_overlay() {
     }
 }
 
-// Left click: the Open and Practice buttons and the settings overlay rows are
-// handled here; with the overlay open, a click anywhere else closes it, after
-// committing whatever number was being typed in.  A click on a number's row starts
-// typing in it; a click on its [-] or [+] steps it.  A click on the waveform seeks,
-// exactly as before.
+// Left click: the Settings, Practice and Load buttons and the settings overlay
+// rows are handled here; with the overlay open, a click anywhere else closes it,
+// after committing whatever number was being typed in.  A click on a number's row
+// starts typing in it; a click on its [-] or [+] steps it.  A click on the
+// waveform seeks, exactly as before.
 void Ui::handle_left_click(int x, int y) {
     if (show_settings_) {
         if (point_in(settings_button_, x, y)) {
@@ -1578,9 +1585,9 @@ void Ui::handle_left_click(int x, int y) {
         toggle_practice();
         return;
     }
-    // Before the waveform seek: the "Open" button sits in the panel, but a stray
+    // Before the waveform seek: the "Load" button sits in the panel, but a stray
     // click under it should not land on the file either.
-    if (point_in(open_button_, x, y)) {
+    if (point_in(load_button_, x, y)) {
         request_open_file();
         return;
     }

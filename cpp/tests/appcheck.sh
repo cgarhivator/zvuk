@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # SPDX-FileCopyrightText: 2026 Ivan Arsic
 # Checks the program the way a desktop launches it: running cpp/build/zvuk with no
-# file argument opens an empty window instead of refusing to start, the "Open"
+# file argument opens an empty window instead of refusing to start, the "Load"
 # button's dialog fills that window in, the dialog starts in the folder of the file
 # that was open before, and a file named on the command line still opens as it
 # always did.  A stand-in picker in tests/tmp answers the dialog, --settings-path
@@ -178,7 +178,7 @@ in_store "the folder it lives in is remembered" "\"last_dir\": \"$DATA\""
 differs "the empty window is not the window that shows a file" \
     "$TMP/app/empty.bmp" "$TMP/app/arg.bmp"
 
-echo "--- the Open button's dialog"
+echo "--- the Load button's dialog"
 # No file argument at all: the dialog alone has to fill the window, starting in the
 # folder the remembered last_dir points at.
 ask dialog "$OTHER/echo.wav" 0 --no-audio --settings-path "$STORE" --autoexit 0.5 \

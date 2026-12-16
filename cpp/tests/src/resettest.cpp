@@ -105,14 +105,14 @@ int main(int argc, char** argv) {
            in + 0.4);
     std::printf("  loop=[%.2f,%.2f] reset_at=%.2f resume=%.2f\n", in, out, back, t);
 
-    // C) loop cleared with 'p': 'r' goes back to 0.
+    // C) loop cleared with 'k': 'r' goes back to 0.
     set_playing(false);
-    stage(ui, {SDLK_p}, 0.1);  // clear loop
+    stage(ui, {SDLK_k}, 0.1);  // clear loop
     stage(ui, {SDLK_r}, 0.2);
     set_playing(true);
     stage(ui, {}, 0.3);
     t = player.current_logical_time();
-    expect(loop_unset(player), "loop cleared with p: r -> 0",
+    expect(loop_unset(player), "loop cleared with k: r -> 0",
            loop_unset(player) ? 1.0 : 0.0, 1.0);
     expect(t < 0.6, "  back near the start", t, 0.45);
 
@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
     stage(ui, {}, 1.2);  // keeps wrapping inside the loop
     expect(player.is_playing(), "short loop keeps playing",
            player.is_playing() ? 1.0 : 0.0, 1.0);
-    stage(ui, {SDLK_p}, 0.1);  // drop the loop while playing
+    stage(ui, {SDLK_k}, 0.1);  // drop the loop while playing
     player.seek(player.duration() - 0.2);
     stage(ui, {}, 1.5);  // run into the end
     std::printf("  loop cleared, at the end: t=%.2f playing=%d\n",

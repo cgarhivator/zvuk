@@ -9,12 +9,12 @@ and `-` (with `Ctrl` for pitch) change speed and pitch, and **F1** lists the key
 
 ```bash
 ./build/zvuk /path/to/song.mp3      # .wav and .mp3
-./build/zvuk                        # an empty window: Open it with Ctrl+O
+./build/zvuk                        # an empty window: load a file with L
 ```
 
-Run it without a file and the window still opens - empty, waiting for the **Open**
-button (next to **Practice** and **Settings**, in the panel at the bottom right) or
-**Ctrl+O**, which ask the desktop's own file dialog (zenity or kdialog, whichever is
+Run it without a file and the window still opens - empty, waiting for the **Load**
+button (between **Practice** and **Settings**, in the panel at the bottom right) or
+the `L` key, which ask the desktop's own file dialog (zenity or kdialog, whichever is
 installed) and start it in the folder the last file came from.  Nothing is linked
 for that: the dialog is a short-lived child process, and if no such tool exists the
 window says so instead of failing.
@@ -182,14 +182,14 @@ metainfo), and packs the whole thing with
 self-mounting executable:
 
 ```bash
-git tag -a v0.2 -m "Zvuk 0.2"        # tag the commit you intend to ship
-sh cpp/appimage.sh                   # cpp/dist/zvuk-v0.2-x86_64.AppImage
+git tag -a v0.5 -m "Zvuk 0.5"        # tag the commit you intend to ship
+sh cpp/appimage.sh                   # cpp/dist/zvuk-v0.5-x86_64.AppImage
 VERSION=1.0 sh cpp/appimage.sh       # or name it whatever you want
-./cpp/dist/zvuk-v0.2-x86_64.AppImage song.mp3
+./cpp/dist/zvuk-v0.5-x86_64.AppImage song.mp3
 ```
 
 The middle part of that name is the version, taken from `git describe --always
---dirty`: an **annotated** tag on the commit you are building (`v0.2`), otherwise
+--dirty`: an **annotated** tag on the commit you are building (`v0.5`), otherwise
 the short commit hash (`zvuk-1a67f45`), with `-dirty` appended while the tree has
 uncommitted changes. A plain `git tag v0.1` is invisible to `git describe`, which
 is why tagging releases with `git tag -a` is worth the two extra characters. The
@@ -273,7 +273,7 @@ including the details that used to differ between builds.
 |---|---|
 | `Space` | Play / pause |
 | `Left click` | Seek to that position |
-| `Ctrl` + `O` | Open another file (the same dialog as the **Open** button; plain `O` is still loop-out) |
+| `L` | Load a different file (the same dialog as the **Load** button) |
 | `R` | Reset to the loop-in point if one is set, otherwise to the start |
 | `0` / `Num 0` | Reset speed to 1.00× and pitch to 0 semitones |
 | `Mouse wheel` | Zoom in / out around the cursor |
@@ -281,9 +281,9 @@ including the details that used to differ between builds.
 | `+` / `-` | Speed ± one step from 1.00× — 3 percentage points by default, `1`–`10` in the settings panel (clamped to 0.25×–4.00×) |
 | `Ctrl` + `+` / `-` | Pitch ±1 semitone (clamped to ±24) |
 | `Ctrl` + `Shift` + `+` / `-` | Fine pitch, ±10 cents |
-| `I` / `O` | Loop-in / loop-out at the playhead |
-| `P` | Clear loop points |
-| `F5` | Practice mode on / off (the same as the **Practice** button) |
+| `I` / `O` | Loop-in / loop-out at the playhead (plain `O`, not `Ctrl` + `O`) |
+| `K` / `Backspace` | Clear loop points |
+| `P` | Practice mode on / off (the same as the **Practice** button) |
 | `F1` | Toggle the help overlay (moved here from `H`) |
 | `S` | Toggle the settings panel (per-file speed/pitch saving, remembered window) |
 | `W` | Remember window position and size, on / off (the same as the panel's **Remember window** row) |
@@ -319,12 +319,12 @@ are, and the `+` / `-` ladders then continue from 1.00×. The implementation is
 * `R` jumps to the loop-in point set by `I`, or to the start when none is set.
 * Pressing `Space` once playback has run off the end of the file resumes at that
   same point: the loop-in point if one is set, otherwise 0.
-* `P` clears both points, so resets go back to 0 again.
+* `K` (or `Backspace`) clears both points, so resets go back to 0 again.
 * Auto-looping still needs both `I` and `O`. With only `I` set, playback stops at
   the end of the file — but the next `Space` restarts from the loop-in point.
 
-**Practice mode** — the **Practice** button (between **Open** and **Settings**) or
-`F5` turns it on, for training a passage by repeating it ever so slightly faster.
+**Practice mode** — the **Practice** button (between **Load** and **Settings**) or
+`P` turns it on, for training a passage by repeating it ever so slightly faster.
 While it is on and both loop points are set, each repetition of that segment plays
 a little faster than the one before it:
 
@@ -362,7 +362,8 @@ pitches** button.  `W` flips the window toggle without opening the panel.
 | **Practice max %** | 50–150 | 100 | the speed a practice ramp stops at |
 
 A number row is edited by clicking it: a caret appears, you type up to three
-digits, and `Enter` or `Tab` commits the value clamped into its range.  Clicking
+digits, `Backspace` deletes one of them, and `Enter` or `Tab` commits the value
+clamped into its range.  Clicking
 another row, pressing `S`, or clicking outside the panel commits it first;
 `Escape` drops the edit only and leaves the panel open.  The `[-]` `[+]` boxes step
 the same value by one and dim when it reaches an end of its range.  Changing **the
@@ -492,8 +493,8 @@ zvuk [audio file] [--no-audio] [--settings-path <file>]
 With a file argument it opens that file.  With none it still starts the player:
 it first looks for `sample.mp3`, `audio.mp3`, `test.mp3`, `sample.wav`,
 `audio.wav`, `test.wav` in the current directory, and when none of those is there
-it opens the window with nothing loaded and waits for the **Open** button or
-`Ctrl + O` - the console keeps printing the same `Usage:` / "no default found"
+it opens the window with nothing loaded and waits for the **Load** button or
+`L` - the console keeps printing the same `Usage:` / "no default found"
 lines it always did.
 Audio is decoded once into memory as interleaved float at the file's own sample
 rate and channel count (stereo stays stereo; a file with more than two channels
@@ -511,7 +512,7 @@ Extra flags used for automated testing, harmless to leave in:
 - `--settings-path <file>` — use this settings file instead of
   `~/.config/zvuk/settings.json`. The test scripts use it so they never touch the
   real config.
-- `--open-dialog` — open the file dialog immediately, the way pressing the **Open**
+- `--open-dialog` — open the file dialog immediately, the way pressing the **Load**
   button does.  With `ZVUK_FILE_PICKER=<script>` standing in for zenity/kdialog,
   that is how `tests/appcheck.sh` drives the dialog headlessly.
 
@@ -535,7 +536,7 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/zvuk song.wav \
 | `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, the speed-step and practice-step/max percentages, `last_dir`, the `remember_window` toggle and stored window geometry, reset |
 | `src/filepicker.{h,cpp}` | the system file dialog: finds zenity or kdialog (or `$ZVUK_FILE_PICKER`), builds the command line starting at the folder of the file that was open, reads the answer back, empty for a cancel or for a machine with no picker |
 | `src/waveform.{h,cpp}` | per-pixel min/max sample buckets for the visible window |
-| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the Open button and the file it hands to the loader, the default window size and the remembered geometry, the window icon |
+| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the Load button and the file it hands to the loader, the practice-mode button, the default window size and the remembered geometry, the window icon |
 | `src/vendor_impl.cpp` | defines the `MINIAUDIO_IMPLEMENTATION` / `MINIMP3_IMPLEMENTATION` / `DR_WAV_IMPLEMENTATION` macros exactly once |
 | `build.sh` | configure + build (and optionally install / test / clean); every path is derived from its own location |
 | `deps.sh` | answers "which dependency prefix should we build against?" (env, `deps.txt`, or an existing cmake cache) |

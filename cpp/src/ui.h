@@ -91,8 +91,8 @@ public:
     // speed, save pitch, remember window) and reset-all.
     Ui(Player& player, Settings& settings, const std::string& title);
     // The same window with nothing loaded: it shows an empty waveform until a
-    // file is opened through the "Open" button.  `title` is only the window
-    // title suffix here.
+    // file is loaded through the "Load" button or the L key.  `title` is only
+    // the window title suffix here.
     Ui(Settings& settings, const std::string& title);
     ~Ui();
 
@@ -109,14 +109,14 @@ public:
     // path the file picker returned and returns the player for it (nullptr plus
     // `error` text on failure).  open_file() attaches the result, so main.cpp
     // owns the AudioData/Player lifetime and the UI owns the view.  Without a
-    // loader the "Open" button and Ctrl+O do nothing.
+    // loader the "Load" button and the L key do nothing.
     void set_loader(
         std::function<Player*(const std::string& path, std::string& error)> load) {
         loader_ = std::move(load);
     }
 
-    // What the "Open" button ends up doing: replace the current file with
-    // `path`, or ask the desktop for one when `path` is empty.  Returns false
+    // What the "Load" button and the L key end up doing: replace the current
+    // file with `path`, or ask the desktop for one when `path` is empty.  Returns false
     // with `error` filled when the file could not be read.  The dialog is
     // asynchronous: with an empty path this only starts it and returns true, and
     // the chosen file lands on a later frame.
@@ -124,7 +124,7 @@ public:
 
     // Ask the desktop for a file without blocking the window: the dialog runs on
     // a worker thread and the answer lands through open_file() on a later frame.
-    // This is what the "Open" button and Ctrl+O do.
+    // This is what the "Load" button and the L key do.
     void request_open_file();
 
     // exit_after_seconds > 0 closes the window automatically (testing aid).
@@ -151,7 +151,7 @@ public:
     bool settings_open() const { return show_settings_; }
     bool help_open() const { return show_help_; }
     SDL_Rect settings_button() const { return settings_button_; }
-    SDL_Rect open_button() const { return open_button_; }
+    SDL_Rect load_button() const { return load_button_; }
     SDL_Rect practice_button() const { return practice_button_; }
     // Whether the bottom-panel button is lit, and which number the window shows
     // next to PRACTICE: (0 when practice mode is off).
@@ -255,7 +255,7 @@ private:
         int delta;
     };
     SDL_Rect settings_button_{};
-    SDL_Rect open_button_{};
+    SDL_Rect load_button_{};
     SDL_Rect practice_button_{};
     std::vector<HitRow> hit_rows_;
     std::vector<HitStep> hit_steps_;
@@ -288,7 +288,7 @@ private:
     std::string status_message_;
     std::chrono::steady_clock::time_point status_until_{};
 
-    // What "Open" runs on a worker thread, so the window keeps redrawing while
+    // What "Load" runs on a worker thread, so the window keeps redrawing while
     // the system dialog is up.  The dialog answers through shared state rather
     // than through Ui, because closing the window while it is open would leave
     // the worker writing to a dead object.

@@ -20,10 +20,10 @@
 // than numbers invented in the test.
 static HelpColumns natural_columns() {
     HelpColumns n;
-    n.key_width[0] = 187;    // "Ctrl + Shift + (+/-)"
-    n.desc_width[0] = 418;   // "Reset position (to loop-in if set)"
-    n.key_width[1] = 220;    // "PageUp / PageDown"
-    n.desc_width[1] = 473;   // "Open another file (or the Open button)"
+    n.key_width[0] = 187;    // "PageUp / PageDown"
+    n.desc_width[0] = 462;   // "Load a different file (or the Load button)"
+    n.key_width[1] = 220;    // "Ctrl + Shift + (+/-)"
+    n.desc_width[1] = 473;   // "Remember window position and size, on / off"
     return n;
 }
 
@@ -35,7 +35,9 @@ static void check(const char* what, bool ok) {
         ++fails;
 }
 
-// The number of rows each column carries, and how tall the box has to be.
+// The number of rows each column carries.  A column of `rows` lines is
+// kHelpHead px of air, (rows-1) pitches of line_h + 7 px, the last line, and
+// kHelpTail px of air underneath.
 static int rows_in(HelpLayout lay) { return lay.rows_in_column; }
 
 int main() {
@@ -46,8 +48,7 @@ int main() {
 
     const int rows = 18;          // the shortcuts the help overlay lists
     const int line_h = 21;        // one line of the 18 px font
-    const int natural_one_w = 24 + 220 + 20 + 473 + 20;   // one column, natural gaps
-    const int natural_two_w = 24 + 187 + 20 + 418 + 20 + 220 + 20 + 473 + 20;  // two columns
+    const int natural_two_w = 24 + 187 + 20 + 462 + 20 + 220 + 20 + 473 + 20;  // two columns
 
     struct Case { int w, h; int min_desc; const char* what; };
     const Case cases[] = {
@@ -103,11 +104,16 @@ int main() {
             check("two columns need the room they take",
                   lay.rows_in_column * 2 >= rows);
             // When the window is narrower than the natural table the gaps give
-            // way first: the key gap to its 8 px floor, the gap between columns
-            // to its 10 px floor, and only then the descriptions.
+            // way first, 2 px at a time: the key gap all the way to its 8 px
+            // floor, then the gap between columns towards its 10 px floor, and
+            // only when both floors still overshoot do the descriptions lose
+            // pixels at their tails.  So a narrow window never shows a gap at
+            // the width it would like, but a gap is only ever clamped, not
+            // taken below its floor.
             if (lay.box.w < natural_two_w) {
                 check("narrow window shrinks the key gap", lay.key_gap <= 8);
-                check("narrow window shrinks the column gap", lay.col_gap <= 10);
+                check("narrow window shrinks the column gap",
+                      lay.col_gap < 20 && lay.col_gap >= 10);
             }
         }
     }
@@ -127,12 +133,25 @@ int main() {
 
     // A window too short for 18 rows takes the second column.
     {
+        const int avail_w_two = 1440 - 24;
         HelpLayout lay = help_layout_for(1440, 540, rows, natural_columns(), line_h);
         check("short window uses two columns", lay.columns == 2);
         check("short window splits the rows", rows_in(lay) == 9);
-        check("short window keeps natural widths",
-              lay.desc_width[0] == 418 && lay.desc_width[1] == 473 &&
-              lay.box.w == natural_two_w);
+        // The natural two-column table is 30 px wider than this window.  The gaps
+        // give way first - the key gap reaches its floor and the gap between the
+        // columns drops from 20 to 14 - which is exactly enough, so every
+        // description still gets the width its own text measures.
+        check("short window trims the gaps before the text",
+              lay.box.w == avail_w_two && lay.key_gap == 8 && lay.col_gap < 20 &&
+              lay.col_gap >= 10 && lay.desc_width[0] == 462 &&
+              lay.desc_width[1] == 473);
+        // The width the gaps gave up is the width the two halves keep: their
+        // share is their own measured text, the longer half the wider column.
+        check("short window hands the width to the longer half",
+              lay.desc_width[0] + lay.desc_width[1] == avail_w_two - 24 - 20 -
+                                                     187 - 220 - 2 * lay.key_gap -
+                                                     lay.col_gap &&
+              lay.desc_width[1] > lay.desc_width[0]);
     }
 
     // The smallest window cannot show all 18 shortcuts at their natural width: the

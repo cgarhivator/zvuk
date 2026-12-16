@@ -79,10 +79,10 @@ int main(int argc, char** argv) {
                      "No audio file given and no default found "
                      "(sample.mp3 / audio.mp3 / test.mp3 / *.wav).\n");
         // Opening an empty window is what running the executable alone does: the
-        // "Open" button fills it in.
+        // "Load" button fills it in.
     }
 
-    // Per-file speed/pitch memory, and the directory the "Open" button starts a
+    // Per-file speed/pitch memory, and the directory the "Load" button starts a
     // search in. The store lives in ~/.config/zvuk/settings.json;
     // --settings-path redirects it, which is what the test harnesses use.
     Settings settings(settings_path.empty() ? Settings::default_path()
@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
     std::optional<AudioData> audio;
     std::unique_ptr<Player> player;
 
-    // Reads a file and shows it, at startup and again for every file the "Open"
+    // Reads a file and shows it, at startup and again for every file the "Load"
     // button picks.  Returns the player to show, or nullptr with `error` filled;
     // the UI keeps the old file in that case.
     auto open_file = [&](const std::string& file, std::string& error) -> Player* {
@@ -155,7 +155,7 @@ int main(int argc, char** argv) {
             ui = std::make_unique<Ui>(settings, "no file");
         ui->set_loader(open_file);
         if (open_dialog)
-            ui->request_open_file();  // what the "Open" button does
+            ui->request_open_file();  // what the "Load" button does
         return ui->run(autoexit, dump_path, dump_help, dump_settings);
     } catch (const std::exception& ex) {
         std::fprintf(stderr, "Error: %s\n", ex.what());

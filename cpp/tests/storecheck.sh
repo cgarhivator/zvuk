@@ -7,7 +7,7 @@
 # canonical diffable form, what the C++ reader sees in that file.  The summary must
 # match the values documented in cpp/src/settings.h and in cpp/README.md, and a
 # file that is not there must read as empty rather than as defaults.  An unset
-# last_dir - the folder the "Open" picker starts in - and a window that was never
+# last_dir - the folder the "Load" picker starts in - and a window that was never
 # kept are left out of the file, and a store written before those settings existed
 # must still read.
 #
