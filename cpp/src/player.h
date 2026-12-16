@@ -20,10 +20,14 @@ typedef struct ma_device ma_device;
 class Settings;  // src/settings.h: per-file speed/pitch memory
 
 // Playback speed / pitch constants.
-// Speed steps are fixed percentage points anchored at 1.00x rather than a
-// percentage of whatever the current speed is: '+' walks 1.00, 1.03, 1.06 ...
-// up to 4.00 and '-' walks 1.00, 0.97, 0.94 ... down to 0.25.
-inline constexpr double kSpeedStep = 0.03;   // fixed 3% of 1.00x per keypress
+// A '+' or '-' press moves the speed by a fixed number of percentage points of
+// 1.00x, never by a percentage of whatever the speed currently is: with the
+// default 3 that walks 1.00, 1.03, 1.06 ... up to 4.00, and 1.00, 0.97, 0.94 ...
+// down to 0.25.  The number of points is the "speed step %" setting; kSpeedStep
+// is what it defaults to, and what the test harnesses use.
+inline constexpr double kSpeedStep = 0.03;   // 3 percentage points per keypress
+inline constexpr double kSpeedStepMin = 0.01;  // a step may be 1% to 10%: the
+inline constexpr double kSpeedStepMax = 0.10;  // "speed step %" setting (Settings)
 inline constexpr double kSpeedMin = 0.25;
 inline constexpr double kSpeedMax = 4.0;
 inline constexpr double kPitchStep = 1.0;    // semitones per Ctrl+/- keypress
@@ -69,11 +73,26 @@ public:
     void mark_loop_start();
     void mark_loop_end();
     void clear_loop();
-    // delta is ±kSpeedStep: a fixed 3% of 1.00x, anchored at 1.00x.
+    // A '+' or '-' press: the sign chooses the direction, and the size of the press
+    // is the "speed step %" setting the UI passes (1..10 percentage points of 1.00x).
     void bump_speed(double delta);
     void bump_pitch(double semitones);
     // '0' / numpad 0: back to 1.00x speed and 0 semitones pitch.
     void reset_speed_pitch();
+
+    // Practice mode: every repetition of the in/out loop is played a little
+    // faster, measured in percentage points of 1.00x (so 1 is 50%, 51%, 52%).
+    // step_pct and max_pct come from the settings rather than from a Settings
+    // object, so the ladder is testable with no settings file attached.
+    //
+    // The ladder starts from the speed it is switched on at; each loop wrap adds
+    // step_pct points, up to max_pct (or the kSpeedMax ceiling), and it never
+    // writes the new speed to the settings file.  Switching practice on, marking
+    // or clearing the loop, or setting a speed by hand all start it over.
+    void set_practice(bool on, int step_pct, int max_pct);
+    void set_practice_ramp(int step_pct, int max_pct);  // edits, keeping the run
+    bool practice_mode();
+    int practice_rep();  // 1 for the first pass at the speed you set
 
     // Absolute speed/pitch, used at startup to apply the stored values from the
     // settings file. Clamped to the same range the +/- steps use, and not
@@ -83,9 +102,10 @@ public:
 
     // Per-file speed/pitch memory (src/settings.h). While attached, every speed
     // and pitch change is written to the settings file, but only for the
-    // dimension whose "save speed" / "save pitch" toggle is on. main.cpp
-    // attaches it right after the player is built, before applying any stored
-    // value. nullptr (the test harnesses) turns recording off.
+    // dimension whose "save speed" / "save pitch" toggle is on.  The practice
+    // mode's ramp is the one speed change that is never recorded: it is a run,
+    // not a choice.  main.cpp attaches it right after the player is built, before
+    // applying any stored value.  nullptr (the test harnesses) turns recording off.
     void attach_settings(Settings* settings, std::string key) {
         settings_ = settings;
         settings_key_ = std::move(key);
@@ -95,7 +115,11 @@ public:
     // State getters for drawing.
     double current_logical_time();
     bool is_playing();
-    double speed();
+    double speed();  // playing now, practice ramp included
+    // The speed the user chose: what '+', '-', '0' or a stored value produced.
+    // Practice mode ramps speed() away from this without touching it, which is
+    // what the settings file keeps and what switching practice off hands back.
+    double manual_speed();
     double pitch();
     std::optional<double> loop_start();
     std::optional<double> loop_end();
@@ -146,6 +170,13 @@ private:
                                   long seq);
     void pump_loop();  // fallback consumer when no audio device is available
     void loop_back_locked(long target_frame);
+    // Practice mode bookkeeping; both need mtx_ held.  restart drops the ladder
+    // and re-anchors it at `speed`, rewind starts the same ladder over from its
+    // first rung, advance takes one step of it and returns the speed the next
+    // repetition should play at.
+    void restart_practice_locked(double speed);
+    void rewind_practice_locked();
+    double practice_advance_locked();
     void build_waveform_view();
 
     const std::vector<float>& orig_;  // decoded file, interleaved
@@ -205,6 +236,16 @@ private:
     // stall the audio callback, which takes the same lock).
     Settings* settings_ = nullptr;
     std::string settings_key_;
+    // Practice mode (see set_practice).  All of it is behind mtx_, like the rest
+    // of the playback state; practice_speed_ is what the next repetition plays at
+    // and is only ever written to target_speed_ under that same lock.
+    bool practice_ = false;
+    int practice_step_pct_ = 1;
+    int practice_max_pct_ = 100;
+    int practice_rep_ = 1;       // the repetition being heard now
+    double practice_base_ = 1.0;  // the speed practice started from
+    double practice_speed_ = 1.0;  // what the ladder has reached so far
+
     std::optional<double> loop_start_;  // seconds
     std::optional<double> loop_end_;    // seconds
 

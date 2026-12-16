@@ -195,25 +195,40 @@ void Player::feeder_loop() {
     while (!shutdown_.load()) {
         bool has_req = false;
         long req = 0;
+        double req_speed = 1.0, req_pitch = 0.0;
         {
             std::lock_guard<std::mutex> lock(mtx_);
             has_req = seek_pending_;
             seek_pending_ = false;
             req = seek_frame_;
+            // What the settings say *now*, not what they said when the previous
+            // engine was built: practice mode changes the speed at the loop wrap
+            // itself, and this is the one place the wrap hands the stream over.
+            req_speed = std::max(kSpeedMin, std::min(kSpeedMax, target_speed_));
+            req_pitch = std::max(kPitchMin, std::min(kPitchMax, target_pitch_));
         }
         if (has_req) {
-            std::lock_guard<std::mutex> sl(stretcher_mtx_);
-            stretcher_.reset();
-            // The engine is brand new again: state the settings it must run at
-            // (a fresh handle defaults to 1.00x / 0 st).
-            stretcher_.set_time_ratio(1.0 / stretcher_speed_);
-            stretcher_.set_pitch_scale(std::pow(2.0, stretcher_pitch_ / 12.0));
-            std::lock_guard<std::mutex> lock(mtx_);
-            input_pos_ = std::max(0L, std::min(req, n));
-            out_chunks_.clear();
-            out_total_ = 0;
-            played_frames_ = static_cast<double>(input_pos_);
-            final_fed_ = false;
+            {
+                std::lock_guard<std::mutex> sl(stretcher_mtx_);
+                stretcher_.reset();
+                // The engine is brand new again: state the settings it must run at
+                // (a fresh handle defaults to 1.00x / 0 st).  The bypass flag is
+                // feeder-owned state too, so stating it here is what lets the feed
+                // step below skip a reconfigure it has already been given.
+                stretcher_speed_ = req_speed;
+                stretcher_pitch_ = req_pitch;
+                unity_bypass_ = (stretcher_speed_ == 1.0 && stretcher_pitch_ == 0.0);
+                stretcher_.set_time_ratio(1.0 / stretcher_speed_);
+                stretcher_.set_pitch_scale(std::pow(2.0, stretcher_pitch_ / 12.0));
+            }
+            {
+                std::lock_guard<std::mutex> lock(mtx_);
+                input_pos_ = std::max(0L, std::min(req, n));
+                out_chunks_.clear();
+                out_total_ = 0;
+                played_frames_ = static_cast<double>(input_pos_);
+                final_fed_ = false;
+            }
             continue;
         }
 
@@ -442,6 +457,93 @@ void Player::loop_back_locked(long target_frame) {
     // queue must not be mistaken for "playback finished" (consume() and
     // toggle_play() both test final_fed_).
     final_fed_ = false;
+
+    // A repetition just finished, so practice mode plays the next one faster.
+    // Only the speed is written here, never the stretcher: the seek above makes
+    // the feeder rebuild the engine, and feeder_loop() reads target_speed_ when
+    // it refills.  Calling the stretcher from this lock would run against the
+    // order the rest of the class uses (mtx_, then stretcher_mtx_).
+    if (practice_)
+        target_speed_ = practice_advance_locked();
+}
+
+// Caller must hold mtx_.  A new speed by hand is a new run anchored at it.
+void Player::restart_practice_locked(double speed) {
+    practice_base_ = std::max(kSpeedMin, std::min(kSpeedMax, speed));
+    practice_speed_ = practice_base_;
+    practice_rep_ = 1;
+}
+
+// Caller must hold mtx_.  A new in/out point is the same chosen speed counting a
+// different segment, so the ladder rewinds to its first rung instead of picking up
+// whatever speed the previous run had climbed to: the base stays the speed the user
+// set, which is also the one the settings file holds.
+void Player::rewind_practice_locked() {
+    practice_speed_ = practice_base_;
+    practice_rep_ = 1;
+    if (practice_)
+        target_speed_ = practice_base_;
+}
+
+// Caller must hold mtx_.  Percentage points measured from 1.00x, counted from the
+// speed practice mode started at: with 50% and a 1% step the repetitions run
+// 50, 51, 52 ... The ceiling stops the increases; it never pulls a speed the user
+// chose by hand back down, and the values are snapped to whole hundredths so the
+// readout cannot drift.
+double Player::practice_advance_locked() {
+    ++practice_rep_;
+    double next = practice_base_ + static_cast<double>(practice_rep_ - 1) *
+                                      static_cast<double>(practice_step_pct_) / 100.0;
+    double cap = std::min(kSpeedMax, static_cast<double>(practice_max_pct_) / 100.0);
+    next = std::min(next, cap);
+    next = std::max(next, practice_base_);
+    practice_speed_ = std::round(next * 100.0) / 100.0;
+    return practice_speed_;
+}
+
+void Player::set_practice(bool on, int step_pct, int max_pct) {
+    double before = 1.0;
+    double after = 1.0;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        practice_step_pct_ = std::max(1, step_pct);
+        practice_max_pct_ = std::max(1, max_pct);
+        before = target_speed_;
+        if (on != practice_) {
+            practice_ = on;
+            // Switching on anchors the ladder at the speed playing right now;
+            // switching off hands back the speed it started from, which is the one
+            // the user set and the one the settings file holds: a practice speed
+            // is never kept.
+            restart_practice_locked(on ? target_speed_ : practice_base_);
+            target_speed_ = practice_base_;
+        }
+        after = target_speed_;
+    }
+    if (after != before) {
+        std::lock_guard<std::mutex> sl(stretcher_mtx_);
+        stretcher_.set_time_ratio(1.0 / after);
+    }
+}
+
+void Player::set_practice_ramp(int step_pct, int max_pct) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    practice_step_pct_ = std::max(1, step_pct);
+    practice_max_pct_ = std::max(1, max_pct);
+    // The repetition playing now keeps its speed: the new ramp takes effect at the
+    // next wrap, so editing the settings does not interrupt the audio.
+}
+
+bool Player::practice_mode() {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return practice_;
+}
+
+int Player::practice_rep() {
+    std::lock_guard<std::mutex> lock(mtx_);
+    // With practice mode off there is no run to count: the ladder is only reported
+    // while it is running, so the UI can show a dash without asking two questions.
+    return practice_ ? practice_rep_ : 0;
 }
 
 void Player::pump_loop() {
@@ -514,18 +616,22 @@ void Player::mark_loop_start() {
     std::lock_guard<std::mutex> lock(mtx_);
     double t = std::min(duration_, std::max(0.0, played_frames_ / sr_));
     loop_start_ = t;
+    // New in point, new run: practice mode counts repetitions of *this* segment.
+    rewind_practice_locked();
 }
 
 void Player::mark_loop_end() {
     std::lock_guard<std::mutex> lock(mtx_);
     double t = std::min(duration_, std::max(0.0, played_frames_ / sr_));
     loop_end_ = t;
+    rewind_practice_locked();
 }
 
 void Player::clear_loop() {
     std::lock_guard<std::mutex> lock(mtx_);
     loop_start_.reset();
     loop_end_.reset();
+    rewind_practice_locked();
 }
 
 void Player::bump_speed(double delta) {
@@ -535,15 +641,27 @@ void Player::bump_speed(double delta) {
     double speed = 1.0;
     {
         std::lock_guard<std::mutex> lock(mtx_);
-        // Fixed 3 percentage-point steps measured from 1.00x, so the ladder is
-        // always 1.00, 1.03, 1.06 ... 4.00 or 1.00, 0.97, 0.94 ... 0.25 no matter
-        // where the press happens. Snap to that grid to keep binary floating
-        // point from drifting the displayed value.
+        // Fixed percentage points measured from 1.00x rather than a percentage of
+        // whatever is playing: with the default 3 the ladder is 1.00, 1.03, 1.06
+        // ... 4.00, and a press from an odd stored speed like 1.50 lands on the
+        // ladder (1.54) rather than off it.  How far a press is from the next
+        // rung is the "speed step %" setting; the snap is what keeps binary
+        // floating point from drifting the displayed value.
         previous = target_speed_;
-        double next = previous + delta;
-        next = std::round((next - 1.0) / kSpeedStep) * kSpeedStep + 1.0;
+        // The size of the press is the setting, clamped to the range the settings
+        // allow; only its sign is taken from the caller, so a press always moves a
+        // whole step and never a stray amount.
+        double step = std::max(kSpeedStepMin, std::min(kSpeedStepMax, std::fabs(delta)));
+        double next = previous + (delta < 0.0 ? -step : step);
+        // Snap onto the ladder the step walks, anchored at 1.00x: 100 presses of
+        // 0.03 would otherwise drift, and a press from an odd speed the file
+        // remembered lands on the ladder instead of off it.
+        next = std::round((next - 1.0) / step) * step + 1.0;
         target_speed_ = std::max(kSpeedMin, std::min(kSpeedMax, next));
         speed = target_speed_;
+        // A press by hand is the user speaking: it re-anchors the practice ladder
+        // at the new speed and starts that run over.
+        restart_practice_locked(target_speed_);
     }
     if (speed == previous)
         return;  // sitting on the clamp: nothing changed, nothing to record
@@ -579,6 +697,7 @@ void Player::set_speed(double speed) {
     {
         std::lock_guard<std::mutex> lock(mtx_);
         target_speed_ = speed;
+        restart_practice_locked(target_speed_);
     }
     std::lock_guard<std::mutex> sl(stretcher_mtx_);
     stretcher_.set_time_ratio(1.0 / speed);
@@ -599,6 +718,7 @@ void Player::reset_speed_pitch() {
         std::lock_guard<std::mutex> lock(mtx_);
         target_speed_ = 1.0;
         target_pitch_ = 0.0;
+        restart_practice_locked(1.0);
     }
     {
         std::lock_guard<std::mutex> sl(stretcher_mtx_);
@@ -627,6 +747,14 @@ bool Player::is_playing() {
 double Player::speed() {
     std::lock_guard<std::mutex> lock(mtx_);
     return target_speed_;
+}
+
+double Player::manual_speed() {
+    std::lock_guard<std::mutex> lock(mtx_);
+    // practice_base_ is kept in step with every speed a hand can set (see
+    // restart_practice_locked), so it is the chosen speed even while practice
+    // mode has ramped target_speed_ away from it.
+    return practice_ ? practice_base_ : target_speed_;
 }
 
 double Player::pitch() {

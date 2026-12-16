@@ -89,6 +89,7 @@ report() { # report <label> <binary> <data file>  - informational, no verdict
 }
 
 link speedladder "$CORE" "" t_speed
+link practicetest "$CORE" "" t_practice
 link zerotest "$CORE" "" t_zero
 link seekrace "$CORE" "" t_seek
 link stress "$CORE" "" t_stress
@@ -105,6 +106,7 @@ link stereotest "$CORE" "" t_stereo
 
 echo "--- harnesses ($(ls -1 data | tr '\n' ' '))"
 run speedladder t_speed test.wav 3
+run practicetest t_practice test.wav 3
 run zerotest t_zero test.wav 3
 run resettest t_reset test.wav 3
 run seekrace t_seek test.wav 3
@@ -183,12 +185,14 @@ if [ "$ASAN" = 1 ]; then
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/settingstest.cpp" $C2 "$D2/ui.cpp.o" $INC $LIBS $SDL -fsanitize=address -o "$BIN/t_settings_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/opentest.cpp" $C2 "$D2/ui.cpp.o" $INC $LIBS $SDL -fsanitize=address -o "$BIN/t_open_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/bypasstest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_bypass_asan"
+    eval g++ -O1 -g -fsanitize=address -std=gnu++17 "'$TESTS'/src/practicetest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_practice_asan"
     echo "--- AddressSanitizer (every Player call instrumented)"
     run stress_asan t_stress_asan test.wav 3
     run seekrace_asan t_seek_asan test.wav 3
     run settingstest_asan t_settings_asan test.wav 1
     run opentest_asan t_open_asan test.wav 1
     run bypasstest_asan t_bypass_asan long22.wav 1
+    run practicetest_asan t_practice_asan test.wav 3
 fi
 
 echo "--- $([ "$STATUS" = 0 ] && echo "all harnesses clean" || echo "SOME HARNESS FAILED")"

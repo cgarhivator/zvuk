@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
-// Checks the fixed speed ladder: '+' walks 1.00, 1.03, 1.06 ... 4.00 and '-'
-// walks 1.00, 0.97, 0.94 ... 0.25 (3 percentage points of 1.00x per press),
-// with no floating point drift, correct clamping, and pitch controls untouched.
+// Checks the speed ladder: '+' walks 1.00, 1.03, 1.06 ... 4.00 and '-' walks
+// 1.00, 0.97, 0.94 ... 0.25 (3 percentage points of 1.00x per press by default),
+// with no floating point drift, correct clamping, the other steps the "speed
+// step %" setting allows, and pitch controls untouched.
 #include "decoder.h"
 #include "player.h"
 
@@ -89,6 +90,36 @@ int main(int argc, char** argv) {
         std::printf("  %6.2f -> %6.2f (delta %.4f)\n", before, after, after - before);
         check("delta", after - before, 0.03);
     }
+
+    // The step is a setting now: the UI hands over the "speed step %" setting as a
+    // fraction, so any whole percent from 1 to 10 walks its own ladder from 1.00x.
+    std::printf("ladders for other steps:\n");
+    for (double step : {0.01, 0.02, 0.05, 0.10}) {
+        drive_to(player, 1.0);
+        std::vector<double> rungs;
+        for (int i = 0; i < 8; ++i) {
+            rungs.push_back(player.speed());
+            player.bump_speed(step);
+        }
+        for (int i = 0; i < 8; ++i) {
+            char tag[32];
+            std::snprintf(tag, sizeof(tag), "step %4.2f press %d", step, i);
+            check(tag, rungs[i], 1.0 + step * i);
+        }
+        char tag[32];
+        std::snprintf(tag, sizeof(tag), "step %4.2f back", step);
+        player.bump_speed(-step);
+        check(tag, player.speed(), 1.0 + step * 7);
+    }
+
+    // A press always moves a whole step: the range the settings allow is what counts,
+    // and the ladder is what an odd speed the file remembered lands on.
+    std::printf("presses outside the step range:\n");
+    drive_to(player, 1.0);
+    player.bump_speed(0.005);
+    check("tiny press -> 1%", player.speed(), 1.01);
+    player.bump_speed(0.9);
+    check("huge press -> 10%", player.speed(), 1.10);
 
     std::printf("pitch controls unchanged:\n");
     for (int i = 0; i < 3; ++i)
