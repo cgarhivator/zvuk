@@ -9,10 +9,10 @@ Zvuk is an audio player designed to help musicians practice alongside audio trac
 
 Main features:
 
-Speed control – Speed up or slow down playback.
-Pitch control – Shift pitch up or down in semitones or cents.
-Looping – Mark a specific segment of a track and repeat it continuously.
-Practice mode – Combine looping with automatic speed increases after each repetition.
+Speed control – Speed up or slow down playback.  
+Pitch control – Shift pitch up or down in semitones or cents.  
+Looping – Mark a specific segment of a track and repeat it continuously.  
+Practice mode – Combine looping with automatic speed increases after each repetition.  
 
 More details below.
 
