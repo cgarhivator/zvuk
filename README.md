@@ -2,6 +2,8 @@
 <!-- SPDX-FileCopyrightText: 2026 Ivan Arsic -->
 
 # Zvuk
+![Descriptive alt text](screenshots/zvuk_ss.png)
+
 
 Zvuk is an audio player designed to help musicians practice alongside audio tracks.
 
