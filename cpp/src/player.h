@@ -66,6 +66,10 @@ public:
 
     // Controls (called from the UI thread).
     void toggle_play();
+    // The deterministic half of toggle_play(): stop, position kept where it is.
+    // The metronome handover needs "make sure it is not sounding" rather than
+    // "flip whatever state it happens to be in".
+    void pause();
     void seek(double logical_time);
     // 'r' and replay-after-end: back to the loop-in point when one is set,
     // otherwise to the very beginning of the file.
@@ -144,6 +148,28 @@ public:
     // (tests/src/bypasstest.cpp pumps through it to measure exact rates).
     unsigned int consume(float* out, unsigned int frames);
 
+    // The sound card, handed over and taken back.  The metronome (src/metronome.h)
+    // has an output device of its own, so what keeps a click and a song apart is
+    // which of the two holds the card: pause_output() closes this player's device
+    // and makes consume() hand back silence instead of the file, resume_output()
+    // opens the device again -- or, if the card is gone for good, falls back to the
+    // silent pump the constructor fell back to.  Neither of them starts a run: a
+    // file sounds again only when the listener asks, which is the whole point of a
+    // handover that keeps a click and a song from ever sounding together.  Nothing
+    // is mixed, and a metronome that is not running leaves the card free.  Both are
+    // for the UI thread.  A player built with no_audio, or one already paced by the
+    // internal pump because no card could be opened, has no card to hand over:
+    // pause_output() only silences it, and resume_output() does not go looking for
+    // one.  The position is untouched by both.
+    void pause_output();
+    void resume_output();
+    bool output_paused() const { return output_paused_.load(std::memory_order_relaxed); }
+    // Whether this player is the one holding the sound card.  The two accessors
+    // together say what the handover is for: paused with no device is the state a
+    // metronome needs, and the pair that does not hold a card at all -- a harness,
+    // or a machine with no output -- is the case where there is nothing to hand over.
+    bool output_device_open() const { return device_ != nullptr; }
+
     // How far the feeder thread has read into the decoded file, in frames.
     // Unlike current_logical_time(), which is the position the listener hears,
     // this is the position the *input* is at: the difference between the two is
@@ -172,6 +198,15 @@ private:
     bool drain_stretcher_to_queue(std::vector<float>& out, double speed,
                                   long seq, long fed_frame);
     void pump_loop();  // fallback consumer when no audio device is available
+    // The output device, opened by the constructor and by resume_output(), closed
+    // by the destructor and by pause_output().  open_output_device() returns false
+    // when the card refused it, leaving device_ null; the caller decides whether
+    // that means a warning and the internal pump (constructor, resume_output) or
+    // nothing at all.  Neither touches mtx_: ma_device_uninit() waits for the
+    // callback thread, whose consume() is the one that takes that lock.
+    bool open_output_device();
+    void close_output_device();
+    void start_internal_pump();
     void loop_back_locked(long target_frame);
     // Practice mode bookkeeping; both need mtx_ held.  restart drops the ladder
     // and re-anchors it at `speed`, rewind starts the same ladder over from its
@@ -320,4 +355,14 @@ private:
     std::thread pump_thread_;
 
     ma_device* device_ = nullptr;
+    // From the constructor: no sound card at all (the test harnesses), and whether
+    // the silent pump may stand in for one when a card cannot be opened.
+    bool no_audio_ = false;
+    bool pump_allowed_ = true;
+    // Set before the output device closes, cleared once it is open again, so the
+    // callback never hands over file audio in the gap where the metronome takes the
+    // card over.  consume() reads it on the audio thread; only the UI thread writes
+    // it, and never while holding mtx_, because closing a device waits for the
+    // callback thread and that thread is blocked on the lock.
+    std::atomic<bool> output_paused_{false};
 };

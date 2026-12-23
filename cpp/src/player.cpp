@@ -167,7 +167,9 @@ Player::Player(const AudioData& audio, bool no_audio, bool internal_pump)
       max_buffer_frames_(static_cast<long>(buffer_seconds_from_env() * sr_)),
       stretcher_(static_cast<unsigned int>(audio.sample_rate),
                  static_cast<unsigned int>(channels_)),
-      headroom_ceiling_(trim_ceiling_from_env()) {
+      headroom_ceiling_(trim_ceiling_from_env()),
+      no_audio_(no_audio),
+      pump_allowed_(internal_pump) {
     build_waveform_view();
 
     stage_.assign(static_cast<size_t>(channels_), std::vector<float>(kFeedChunk));
@@ -180,28 +182,51 @@ Player::Player(const AudioData& audio, bool no_audio, bool internal_pump)
 
     feeder_thread_ = std::thread(&Player::feeder_loop, this);
 
-    if (!no_audio) {
-        device_ = new ma_device();
-        ma_device_config cfg = make_device_config(sr_, channels_);
-        cfg.dataCallback = [](ma_device* dev, void* output, const void*,
-                              ma_uint32 frames) {
-            static_cast<Player*>(dev->pUserData)->consume(
-                static_cast<float*>(output), frames);
-        };
-        cfg.pUserData = this;
-        if (ma_device_init(nullptr, &cfg, device_) == MA_SUCCESS &&
-            ma_device_start(device_) == MA_SUCCESS) {
+    if (!no_audio_) {
+        if (open_output_device())
             return;
-        }
-        ma_device_uninit(device_);
-        delete device_;
-        device_ = nullptr;
         std::fprintf(stderr,
                      "Warning: could not open an audio output device; "
                      "running with an internal silent pump.\n");
     }
-    if (internal_pump)
-        pump_thread_ = std::thread(&Player::pump_loop, this);
+    start_internal_pump();
+}
+
+// The output device: opened at the file's own rate and channel count, closed and
+// released entirely when something else needs the card.  Shared by the constructor
+// and resume_output() so the handover cannot end up with a device configured any
+// differently from the one playback started with.
+bool Player::open_output_device() {
+    device_ = new ma_device();
+    ma_device_config cfg = make_device_config(sr_, channels_);
+    cfg.dataCallback = [](ma_device* dev, void* output, const void*,
+                          ma_uint32 frames) {
+        static_cast<Player*>(dev->pUserData)->consume(
+            static_cast<float*>(output), frames);
+    };
+    cfg.pUserData = this;
+    if (ma_device_init(nullptr, &cfg, device_) == MA_SUCCESS &&
+        ma_device_start(device_) == MA_SUCCESS)
+        return true;
+    ma_device_uninit(device_);
+    delete device_;
+    device_ = nullptr;
+    return false;
+}
+
+void Player::close_output_device() {
+    if (!device_)
+        return;
+    // Joins the callback thread, so no consume() is in flight after this returns.
+    ma_device_uninit(device_);
+    delete device_;
+    device_ = nullptr;
+}
+
+void Player::start_internal_pump() {
+    if (!pump_allowed_ || pump_thread_.joinable())
+        return;
+    pump_thread_ = std::thread(&Player::pump_loop, this);
 }
 
 Player::~Player() {
@@ -210,11 +235,7 @@ Player::~Player() {
         feeder_thread_.join();
     if (pump_thread_.joinable())
         pump_thread_.join();
-    if (device_) {
-        ma_device_uninit(device_);
-        delete device_;
-        device_ = nullptr;
-    }
+    close_output_device();
 }
 
 // Waveform view: one value per frame.  A mono file needs none - waveform_ref()
@@ -894,6 +915,15 @@ void Player::feeder_loop() {
 // ---------------------------------------------------------------------------
 
 unsigned int Player::consume(float* out, unsigned int frames) {
+    // Checked before the lock: pause_output() closes the device (which joins this
+    // callback) without holding mtx_ precisely so the two can't deadlock, and a
+    // callback that is already in flight has to reach the door on its own.
+    if (output_paused_.load(std::memory_order_relaxed)) {
+        std::memset(out, 0, static_cast<size_t>(frames) *
+                                static_cast<size_t>(channels_) * sizeof(float));
+        return 0;
+    }
+
     std::lock_guard<std::mutex> lock(mtx_);
 
     if (!playing_) {
@@ -1097,6 +1127,47 @@ void Player::toggle_play() {
         reset_position();  // restart at the loop-in point, or from the start
     std::lock_guard<std::mutex> lock(mtx_);
     playing_ = going_to_play;
+}
+
+void Player::pause() {
+    std::lock_guard<std::mutex> lock(mtx_);
+    playing_ = false;
+}
+
+// Handing the sound card to the metronome, and taking it back.
+//
+// output_paused_ is set and cleared *outside* mtx_, and that is not a detail:
+// ma_device_uninit() joins the callback thread, and a callback that is inside
+// consume() at that moment is blocked on mtx_.  Take the lock here and the two
+// threads wait on each other forever.  Setting the flag first instead lets every
+// in-flight consume() return at once, so the join has nothing to wait for.
+//
+// The flag is what keeps a click and a song apart at the sample level: with the
+// device closed nothing is asked for samples, but the internal pump (and a harness
+// pumping consume() directly) keeps asking, and it gets silence for as long as the
+// metronome holds the card.  The position is untouched throughout, so taking the
+// card back resumes the same run rather than restarting it.
+void Player::pause_output() {
+    output_paused_.store(true, std::memory_order_relaxed);
+    close_output_device();
+    std::lock_guard<std::mutex> lock(mtx_);
+    playing_ = false;
+}
+
+void Player::resume_output() {
+    if (!output_paused_.exchange(false, std::memory_order_relaxed))
+        return;  // never handed over, or already taken back
+    if (no_audio_)
+        return;  // there was no card to hand over in the first place
+    if (open_output_device())
+        return;
+    std::fprintf(stderr,
+                 "Warning: could not reopen the audio output device; "
+                 "running with an internal silent pump.\n");
+    // The card is gone for good, so this falls back the way the constructor did:
+    // the silent pump keeps the clock and the position moving, and the metronome
+    // never has to wait for a card either.
+    start_internal_pump();
 }
 
 void Player::seek(double logical_time) {

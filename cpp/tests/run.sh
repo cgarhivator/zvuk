@@ -109,6 +109,7 @@ link decodertest "$CORE" "" t_decode
 link bypasstest "$CORE" "" t_bypass
 link stereotest "$CORE" "" t_stereo
 link metronometest "$O/metronome.cpp.o $O/vendor_impl.cpp.o" "" t_metro
+link outputtest "$CORE" "" t_output
 
 echo "--- harnesses ($(ls -1 data | tr '\n' ' '))"
 run speedladder t_speed test.wav 3
@@ -122,6 +123,14 @@ run zeroui t_ui test.wav 1
 run settingstest t_settings test.wav 1
 run opentest t_open test.wav 3
 run helpcheck t_help test.wav 1
+
+# The card handover is checked in both directions: a player that really holds an
+# output (never started, so the card it holds has nothing to play), and one running
+# on the silent stand-in consumer because no output answered.  Its bars are timing
+# ones - a consumer that deadlocked against a closed device hangs here and the
+# timeout is what reports it - so it runs three times like the other Player
+# harnesses.
+run outputtest t_output test.wav 3
 
 # The unity-bypass harness walks whole files and pins four seams, so it needs the
 # 60 s fixture rather than the 12 s one the others use.
@@ -224,6 +233,7 @@ if [ "$ASAN" = 1 ]; then
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/bypasstest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_bypass_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/practicetest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_practice_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/metronometest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_metro_asan"
+    eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/outputtest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_output_asan"
     echo "--- AddressSanitizer (every Player call instrumented)"
     run stress_asan t_stress_asan test.wav 3
     run seekrace_asan t_seek_asan test.wav 3
@@ -231,6 +241,7 @@ if [ "$ASAN" = 1 ]; then
     run opentest_asan t_open_asan test.wav 1
     run bypasstest_asan t_bypass_asan long22.wav 1
     run practicetest_asan t_practice_asan test.wav 3
+    run outputtest_asan t_output_asan test.wav 3
     # The metronome writes into the buffers miniaudio hands it, which is exactly the
     # pointer arithmetic ASAN is for.  It needs no fixture.
     echo "--- metronome (AddressSanitizer)"
