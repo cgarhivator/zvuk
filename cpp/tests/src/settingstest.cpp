@@ -1218,6 +1218,82 @@ static void test_key_moves(const AudioData& audio, const std::string& title) {
     player.toggle_play();
 }
 
+// 8. Tab: the key that swaps the band above the bottom panel between the waveform
+//    and the tools that take its place.
+//
+// The settings panel and the help overlay are not part of that swap.  They sit on
+// top of whichever band is showing, so Tab reaches underneath them, they stay
+// exactly where they were, and the two jobs Escape has left — giving up a number
+// being typed and closing the settings panel — work whatever is underneath.  Tab is
+// still the key that commits a half-typed number, and while one is being typed it is
+// only that: the number lands and the band does not move.
+//
+// No file and no Player here on purpose: the band swaps with nothing loaded, which
+// is the state the metronome has to work in.
+static void test_tab_base() {
+    std::printf("\nThe tools band\n");
+
+    const std::string path = tmp("-tools.json");
+    Settings settings(path);
+    Ui ui(settings, "no file");
+
+    auto press = [&](int key) {
+        push_key(static_cast<SDL_Keycode>(key));
+        ui.run(0.2);
+    };
+    auto click_row = [&](Ui::Row row) {
+        const std::vector<SDL_Rect> rows = ui.settings_rows();
+        const SDL_Rect c = center_of(rows[static_cast<size_t>(row)]);
+        push_click(c.x, c.y);
+        ui.run(0.1);
+    };
+
+    ui.run(0.2);
+    check("the band above the panel is the waveform", !ui.tools_open());
+    press(SDLK_TAB);
+    check("Tab shows the tools in its place", ui.tools_open());
+    press(SDLK_TAB);
+    check("Tab brings the waveform back", !ui.tools_open());
+
+    // Under the settings panel: the panel stays, the band underneath changes, and the
+    // panel is still clickable while the tools are what it covers.
+    press(SDLK_s);
+    check("the settings panel opens over the waveform", ui.settings_open());
+    press(SDLK_TAB);
+    check("Tab reaches under the settings panel", ui.tools_open());
+    check("  and the panel is still open above it", ui.settings_open());
+    const int skip_before = settings.skip_step_sec();
+    click_row(Ui::kRowSkipStep);
+    type_digits("9");
+    press(SDLK_TAB);
+    check("Tab commits a half-typed number", settings.skip_step_sec() == 9);
+    check("  and is only that while typing", ui.tools_open());
+    press(SDLK_ESCAPE);
+    check("Escape closes the panel over the tools", !ui.settings_open());
+    check("  and leaves the tools where they are", ui.tools_open());
+    press(SDLK_TAB);
+    check("Tab takes the tools back to the waveform", !ui.tools_open());
+
+    // Under the help overlay.
+    press(SDLK_F1);
+    check("the help overlay opens", ui.help_open());
+    press(SDLK_TAB);
+    check("Tab reaches under the help overlay", ui.tools_open());
+    check("  and the overlay is still there", ui.help_open());
+    press(SDLK_ESCAPE);
+    check("Escape does not quit with the overlay open", !ui.quitting());
+    press(SDLK_TAB);
+    check("Tab goes back with the overlay still open",
+          !ui.tools_open() && ui.help_open());
+    press(SDLK_F1);
+    check("F1 closes the overlay", !ui.help_open());
+
+    check("the number Tab committed is on disk", [&] {
+        Settings fresh(path);
+        return fresh.load() && fresh.skip_step_sec() == 9 && skip_before != 9;
+    }());
+}
+
 int main(int argc, char** argv) {
     AudioData audio = load_audio(argv[1]);
     test_store();
@@ -1226,6 +1302,7 @@ int main(int argc, char** argv) {
     test_ui(audio, argv[1]);
     test_practice_ui(audio, argv[1]);
     test_key_moves(audio, argv[1]);
+    test_tab_base();
     std::printf("%s\n", failures ? "FAILURES" : "all settings checks passed");
     return failures ? 1 : 0;
 }

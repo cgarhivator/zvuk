@@ -151,6 +151,10 @@ public:
     };
     bool settings_open() const { return show_settings_; }
     bool help_open() const { return show_help_; }
+    // Which base the band above the bottom panel shows: false is the waveform, true
+    // is the tools panel that takes its place (Tab).  The help and settings overlays
+    // are not part of this: they sit on top of whichever base is showing.
+    bool tools_open() const { return show_tools_; }
     // Asked to quit, and where the button that asks for it sits: the 'X' in the
     // waveform's top-right corner, recorded by draw() and hit by the mouse.
     bool quitting() const { return quitting_; }
@@ -247,6 +251,9 @@ private:
 
     bool show_help_ = false;
     bool show_settings_ = false;
+    // What the band above the bottom panel shows: the waveform, or the tools panel
+    // that takes its place (Tab).  Help and settings are overlays on top of this.
+    bool show_tools_ = false;
     // Asked to quit by the close button in the top-right corner, which run() acts
     // on at the end of the frame it was clicked in.
     bool quitting_ = false;

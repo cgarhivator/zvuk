@@ -743,6 +743,15 @@ void Ui::handle_key(const SDL_Event& e) {
     }
 
     switch (sym) {
+        case SDLK_TAB:
+            // Tab swaps what the band above the bottom panel shows: the waveform, or
+            // the tools that take its place.  It is a base-layer switch, so it works
+            // with the help or the settings overlay open above it as well: the overlay
+            // stays where it is and only what is underneath it changes.  A number
+            // being typed is what Tab does here instead, which is why the typing path
+            // above answers Tab before this case is ever reached.
+            show_tools_ = !show_tools_;
+            break;
         case SDLK_PAGEUP:
             scale_window(1.10);
             break;
