@@ -381,10 +381,25 @@ window - and four numbers: speed step, practice step, practice maximum and
 arrow keys move the playhead, 1 to 60, 1 by default.  A number written by hand into
 that file is clamped to the range the [+] and [-] buttons allow.
 
+Tools: the metronome
+--------------------
+
+Tab replaces the waveform with a tools panel one third of the window wide: a tempo
+(BPM, 30 to 250), a Tap tempo button, the number of beats in a bar (1 to 13, the
+first beat of each bar is accented) and START.  Drag a bar or type in its box,
+either one sets the other, and both numbers are kept in the settings file above as
+metro_bpm and metro_beats.
+
+The metronome makes its own click and runs even with no file loaded.  A click and a
+song are never audible together: START pauses the file and gives the sound card to
+the metronome, and stopping takes the card back with the file still paused where it
+was - press Space again to carry on from there.  Space stops the click and leaves the
+panel open; Tab, Load, and closing the window stop it too.
+
 Keyboard
 --------
 
-Space                      play / pause
+Space                      play / pause; with the tools panel open, stops the click
 Left / Right arrow         skip back / forward by the "skip step (sec)" setting
 + / -                      speed up / down (Ctrl for pitch, Ctrl+Shift fine)
 Up / Down arrow            the same three steps, on the arrow keys instead
@@ -394,11 +409,14 @@ L                          load another file
 P                          practice mode
 I / O                      loop in / out, K or Backspace clears them
 PageUp / PageDown          window size, mouse wheel zooms the timeline
+Tab                        swap the waveform for the tools panel (the metronome),
+                           and back again
 F1                         help list
 S                          settings panel
 W                          remember the window position and size, on / off
 X button (top-right)       quit, the same as the window's own close button
-Esc                        cancels a half-typed number in the settings panel, or closes the panel
+Esc                        cancels a half-typed number in a settings or tools box,
+                           or closes the settings panel
 
 Press F1 in the window for the whole list with the current numbers.
 

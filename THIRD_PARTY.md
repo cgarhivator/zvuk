@@ -17,11 +17,11 @@ Everything Zvuk links at build time, and the licence each one carries:
 | [Bungee](https://bungee.parabolaresearch.com/) | time stretching and pitch shifting (`cpp/src/stretcher.cpp`) | MPL-2.0, © Parabola Research Limited |
 | pffft | statically inside `libbungee.so` and `bungee.dll` | FFTPACK (BSD-style), © Julien Pommier |
 | [Eigen](https://eigen.tuxfamily.org/) | statically inside `libbungee.so` and `bungee.dll` | MPL-2.0 (LGPL-3.0-or-later in older releases) |
-| [SDL2](https://www.libsdl.org/) | window, audio output, events | zlib licence |
+| [SDL2](https://www.libsdl.org/) | window, renderer and events (its own audio subsystem is not used: the output device is miniaudio's) | zlib licence |
 | [SDL2_ttf](https://github.com/libsdl-org/SDL_ttf) | on-screen text | zlib licence |
 | libsamplerate | resampling, pulled in by SDL2 (Linux build only) | BSD-2-clause |
 | FreeType, HarfBuzz | the font rendering behind SDL2_ttf: their own shared libraries on Linux, compiled into `SDL2_ttf.dll` on Windows | FTL (BSD-like), MIT |
-| [miniaudio](https://miniaud.io/) | opening the output device and driving the audio callback (`cpp/src/player.cpp`) | public domain or MIT-0, at the user's option |
+| [miniaudio](https://miniaud.io/) | opening the output device and driving the audio callback, both for the player (`cpp/src/player.cpp`) and for the metronome (`cpp/src/metronome.cpp`) | public domain or MIT-0, at the user's option |
 | [minimp3](https://github.com/lieff/minimp3) + `minimp3_ex.h` | MP3 decoding (`cpp/src/decoder.cpp`) | public domain (CC0) |
 | [dr_wav](https://github.com/mackron/dr_libs) | WAV decoding (`cpp/src/decoder.cpp`) | public domain or MIT-0, at the user's option |
 

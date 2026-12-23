@@ -13,6 +13,7 @@ Speed control – Speed up or slow down playback.
 Pitch control – Shift pitch up or down in semitones or cents.  
 Looping – Mark a specific segment of a track and repeat it continuously.  
 Practice mode – Combine looping with automatic speed increases after each repetition.  
+Metronome – `Tab` swaps the waveform for a tools band: a click you set by tempo, by beats in a bar or by tapping the tempo out, and it runs even with no file open.  
 
 More details below.
 
@@ -28,14 +29,16 @@ fed chunk by chunk while playback runs, rather than as an offline render.  `.wav
 and `.mp3`, mono or stereo.  Pass a file to open it, or run the program on its own
 and open one from the window (**Load** button or `L`, which starts in the folder of
 the file you had last, using the desktop's own zenity or kdialog; on Windows, its own
-open dialog).
+open dialog).  `Tab` swaps the waveform for a **tools** band holding a metronome —
+tempo 30–250 BPM, beats in a bar, a **Tap tempo** button — and it makes its own click,
+so it runs with no file open at all; a click and a song are never audible together.
 
 ```bash
 sh cpp/build.sh --install          # cpp/dist/bin/zvuk
 sh cpp/appimage.sh                # cpp/dist/zvuk-<version>-x86_64.AppImage
 sh cpp/winbuild.sh                # cpp/dist/zvuk-<version>-win64.zip  (cross build)
-./cpp/dist/zvuk-v0.7-x86_64.AppImage song.mp3
-./cpp/dist/zvuk-v0.7-x86_64.AppImage          # or open the file from the window
+./cpp/dist/zvuk-v0.8-x86_64.AppImage song.mp3
+./cpp/dist/zvuk-v0.8-x86_64.AppImage          # or open the file from the window
 ```
 
 - **[cpp/README.md](cpp/README.md)** - building, dependencies, controls, the
@@ -46,9 +49,10 @@ sh cpp/winbuild.sh                # cpp/dist/zvuk-<version>-win64.zip  (cross bu
 - **[THIRD_PARTY.md](THIRD_PARTY.md)** - what the app links and why that fixes the licence.
 
 There is no install step and no config daemon: settings (saved speeds and pitches,
-the folder to start file dialogs in, window position and size) live in
-`~/.config/zvuk/settings.json` - `%APPDATA%\zvuk\settings.json` on Windows - and
-desktop entries are only created by the AppImage's own "integrate" action.
+the folder to start file dialogs in, window position and size, the metronome's tempo
+and meter) live in `~/.config/zvuk/settings.json` - `%APPDATA%\zvuk\settings.json` on
+Windows - and desktop entries are only created by the AppImage's own "integrate"
+action.
 
 Copyright (C) 2026 Ivan Arsic.  Zvuk is free software under GPL-2.0-or-later,
 with absolutely no warranty.  The seven audio files under `cpp/tests/data/` are

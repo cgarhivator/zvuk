@@ -22,6 +22,12 @@
       Left click seeks, the middle button pans, the wheel zooms, and a Settings
       panel decides whether speed and pitch are remembered for each file name.
     </p>
+    <p>
+      Tab swaps the waveform for a tools panel holding a metronome: a tempo from
+      30 to 250 BPM, a bar length, and a Tap tempo button, with the click made by
+      the app itself so it runs with no file open.  A click and a song are never
+      audible at the same time.
+    </p>
   </description>
   <categories>
     <category>AudioVideo</category>
@@ -33,6 +39,8 @@
     <keyword>player</keyword>
     <keyword>speed</keyword>
     <keyword>pitch</keyword>
+    <keyword>metronome</keyword>
+    <keyword>practice</keyword>
   </keywords>
   <launchable type="desktop-id">@APP_SLUG@.desktop</launchable>
 </component>

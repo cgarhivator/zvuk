@@ -5,7 +5,8 @@
 
 A waveform player: the whole file is drawn as a waveform, clicking it seeks, `+`
 and `-` (with `Ctrl` for pitch) change speed and pitch, and **F1** lists the keys.
-`.wav` and `.mp3`.
+`.wav` and `.mp3`.  `Tab` swaps the waveform for the tools band, whose metronome runs
+with no file loaded at all — see **Tools: the metronome**.
 
 ```bash
 ./build/zvuk /path/to/song.mp3      # .wav and .mp3
@@ -23,7 +24,7 @@ child process, and if no such tool exists the window says so instead of failing.
 window title is `Zvuk - <file>`, and `CMakeLists.txt` reads that same constant to
 name the executable (lower-cased, so `zvuk`). Change it, re-run cmake, and both
 follow.  The same header holds `kAppVersion` and `kAppAuthor`: the window prints
-them as two small lines — `Zvuk v0.7` over `Ivan Arsic` — above its `Press F1 for
+them as two small lines — `Zvuk v0.8` over `Ivan Arsic` — above its `Press F1 for
 help` hint, so a screenshot carries both the build and the attribution.  Bump the
 version in the commit you tag: `appimage.sh` reads `kAppVersion` too and says so when
 the name it derives from git and the version the window prints disagree.
@@ -361,14 +362,14 @@ metainfo), and packs the whole thing with
 self-mounting executable:
 
 ```bash
-git tag -a v0.7 -m "Zvuk 0.7"        # tag the commit you intend to ship
-sh cpp/appimage.sh                   # cpp/dist/zvuk-v0.7-x86_64.AppImage
+git tag -a v0.8 -m "Zvuk 0.8"        # tag the commit you intend to ship
+sh cpp/appimage.sh                   # cpp/dist/zvuk-v0.8-x86_64.AppImage
 VERSION=1.0 sh cpp/appimage.sh       # or name it whatever you want
-./cpp/dist/zvuk-v0.7-x86_64.AppImage song.mp3
+./cpp/dist/zvuk-v0.8-x86_64.AppImage song.mp3
 ```
 
 The middle part of that name is the version, taken from `git describe --always
---dirty`: an **annotated** tag on the commit you are building (`v0.7`), otherwise
+--dirty`: an **annotated** tag on the commit you are building (`v0.8`), otherwise
 the short commit hash (`zvuk-1a67f45`), with `-dirty` appended while the tree has
 uncommitted changes. A plain `git tag v0.1` is invisible to `git describe`, which
 is why tagging releases with `git tag -a` is worth the two extra characters. The
@@ -379,7 +380,7 @@ AppImageLauncher and AppImageUpdate tell a new release apart from a second copy 
 the same one.  The script also compares that name with `kAppVersion` in
 `src/appinfo.h` - what the window itself prints - and says so out loud when they
 disagree, which is what happens while the commit being built is untagged: the file
-is `zvuk-1a67f45`, the window says `Zvuk v0.7`. `appimage.sh` never deletes earlier
+is `zvuk-1a67f45`, the window says `Zvuk v0.8`. `appimage.sh` never deletes earlier
 builds, so a superseded `.AppImage` in `cpp/dist` is yours to remove.
 
 The layout inside the image is `usr/bin/zvuk` + `usr/lib/*.so` +
@@ -422,7 +423,7 @@ The same sources build a Windows binary, cross-compiled from Linux with
 [mingw-w64](https://mingw-w64.org/):
 
 ```bash
-sh cpp/winbuild.sh                   # cpp/dist/zvuk-v0.7-win64.zip
+sh cpp/winbuild.sh                   # cpp/dist/zvuk-v0.8-win64.zip
 VERSION=1.0 sh cpp/winbuild.sh       # or name it whatever you want
 ```
 
@@ -440,7 +441,7 @@ that version's zip and leaves the others in `cpp/dist` alone.
 
 The zip holds one folder:
 
-    zvuk-v0.7-win64/
+    zvuk-v0.8-win64/
         zvuk.exe               the app, with the C++ runtime inside it
         SDL2.dll               SDL2 2.32.10, from SDL's own mingw build
         SDL2_ttf.dll           SDL2_ttf 2.24.0, with freetype and harfbuzz inside it
@@ -516,7 +517,7 @@ including the details that used to differ between builds.
 
 | Key / mouse | Action |
 |---|---|
-| `Space` | Play / pause |
+| `Space` | Play / pause — with the tools band open, it stops the metronome instead |
 | `Left click` | Seek to that position |
 | `Left` / `Right` arrow | Skip back / forward by whole seconds — 1 s by default, `1`–`60` in the settings panel (**Skip step (sec)**) |
 | `L` | Load a different file (the same dialog as the **Load** button) |
@@ -537,8 +538,10 @@ including the details that used to differ between builds.
 | `S` | Toggle the settings panel (per-file speed/pitch saving, remembered window) |
 | `W` | Remember window position and size, on / off (the same as the panel's **Remember window** row) |
 | `PageUp` / `PageDown` | Window scale ×1.10 / ÷1.10 |
-| click a settings number, then digits | Type a new value: `Enter` saves it, `Tab` saves it and moves to the next row, `Backspace` deletes a digit |
-| click a settings row's `-` / `+` box | Move that row by one, clamped to its range |
+| `Tab` | Swap the waveform band for the **tools** band (the metronome), and back again |
+| click a settings or tools number, then digits | Type a new value: `Enter` saves it, `Tab` saves it and stops there, `Backspace` deletes a digit |
+| click a settings or tools row's `-` / `+` box | Move that row by one, clamped to its range |
+| drag a tools bar | Set the tempo or the beats it measures, from wherever the press lands |
 | `Esc` | Cancel a number being typed, else close the settings panel; it no longer quits |
 | the **X** in the window's top-right corner | Quit (the same as the window manager's close button) |
 
@@ -614,6 +617,64 @@ shows.
 Pressing `+` or `-`, pressing `0`, or turning the mode off and on again restarts the
 ladder from that speed; `r` and clicking the waveform leave the ladder where it is.
 
+## Tools: the metronome
+
+`Tab` replaces the waveform with the **tools** band: a panel one third of the window
+wide, centred in the space the waveform had.  Nothing else moves — the bottom panel,
+the window size the settings remember and the readouts are where they were — and `Tab`
+again puts the waveform back.  The settings panel and the help overlay sit *on top of*
+whichever band is showing rather than being a third thing to switch between: `S` and
+`F1` work the same with the tools open, and they close the same way whether the
+waveform or the tools are underneath them.  What a half-typed number does with `Tab` is
+the same in either band too — it finishes the number and stops there, whatever is
+showing stays showing.
+
+| control | range | what it does |
+|---|---|---|
+| **BPM** bar and box | 30–250 | the tempo.  Drag the bar or type in the box, either one sets the other |
+| **Tap tempo** | — | sets the tempo from the rate of the clicks instead |
+| **Beats in a bar** bar and box | 1–13 | the meter.  The first beat of every bar is accented |
+| **START** / **STOP** | — | runs the click, and stops it |
+| `Space` | — | stops the click and leaves the band open |
+
+A bar and its box are one value drawn twice, not two controls that have to be kept in
+step: the knob, the filled part of the bar and the digits in the box are each read from
+the stored value every frame.  A bar is set by a press anywhere on it — it takes the
+value that position stands for, at either end included — and dragging while the button
+is held follows the cursor; a press that lands between the bars is not a drag.  What is
+typed into a box is clamped to the bar's range exactly as a settings row is, and both
+values are saved: the tempo as `metro_bpm`, the meter as `metro_beats`.  Neither has a
+row in the settings panel; the tools band is what sets them.
+
+**It runs with no file loaded.**  A click is synthesised, not played from the file, so
+the metronome has its own output stream — `src/metronome.{h,cpp}`, 44.1 kHz stereo, its
+device opened when it starts and released when it stops — and the tempo is its own
+clock: 100 BPM is one click every 26460 frames, and `Metronome::render()` counts beats
+from the frames it has been given rather than from wall time.  Starting it mid-run at a
+new tempo re-anchors the next beat one full new period ahead, so changing BPM or the
+meter while it runs does not stutter or drop a beat.
+
+**A click and a song are never audible together.**  `START` pauses the player and hands
+the sound card to the metronome (`Player::pause_output()`, which closes the player's
+device and makes its `consume()` answer silence); stopping hands the card back
+(`resume_output()`) and leaves the song paused where it was, because taking the card
+back opens the gate rather than starting a run — the next `Space` continues from that
+position.  `Tab` away, `L` / the **Load** button, and quitting all stop the click; the
+last two do not open the player's device again, since nothing is about to play.  Only
+`Space` leaves the band open with the song still paused where the click interrupted it.
+
+**Tap tempo** reads a rate rather than the gap between two clicks, so it does not care
+how fast the hand is: taps older than two and a half seconds are dropped, the remaining
+gaps are compared against their median so a tap missed or doubled cannot swing the
+result, and the first tap alone changes nothing — it takes two to measure anything.  The
+result is clamped to the same 30–250 as the bar, and a tap mid-run retunes it.
+
+`src/metronome.{h,cpp}` is the metronome, and the window does not own it: `main.cpp`
+builds one, hands it to `Ui::set_metronome()` and keeps it alive across every file the
+**Load** button brings in — the same reason the window does not own the `Player`.  A
+harness hands itself a silent one (`Metronome(kMetroSampleRate, /*no_audio=*/true)`,
+which opens no device at all) and pumps `render()` by hand.
+
 ## Settings
 
 Press `S` (or the **Settings** button in the bottom-right panel) for a small panel:
@@ -630,9 +691,10 @@ pitches** button.  `W` flips the window toggle without opening the panel.
 
 A number row is edited by clicking it: a caret appears, you type up to three
 digits, `Backspace` deletes one of them, and `Enter` or `Tab` commits the value
-clamped into its range — `Tab` closes the panel on the way through, whatever else
-it was open over.  Clicking
-another row, pressing `S`, or clicking outside the panel commits it first;
+clamped into its range.  `Tab` stops there: it neither closes the panel it was typed
+in nor swaps the band underneath it, so a panel open over the tools stays open and the
+tools stay where they were.  Clicking another row, pressing `S`, or clicking outside the
+panel commits it first;
 `Escape` drops the edit only and leaves the panel open.  Nothing is quit by a key
 any more: the **X** in the top-right corner, or the window's own close button, ends
 the program.  The `[-]` `[+]` boxes step
@@ -735,10 +797,14 @@ column, and the description or hint beside it.  Nothing is stretched to fit - a
 window too small for a line clips the tail of that line instead of squeezing it, and
 the gaps between columns give way before any text loses pixels.
 
-* The help table lists its 22 shortcuts in **one column** when that column fits the
+* The help table lists its 23 shortcuts in **one column** when that column fits the
   window at its natural width, and splits into **two columns** when the window is
   too narrow or too short for it (the default 1440x720 window takes one column; the
-  1440x540 window a 1920x1080 screen gets takes two).
+  1440x540 window a 1920x1080 screen gets takes two).  When a window is too *short*
+  for one column, the air between the rows gives way before the table splits: 7 px of
+  air tightens to 4, and only a column that still overshoots at that floor takes the
+  second column.  The box is never taller than the window either, so a table that
+  cannot be made to fit ends where the box ends rather than hanging off the screen.
 * The settings panel's rows are `label  ON/OFF  hint` for a toggle and
   `label  4  [-] [+]  hint` for a number, the panel as wide as the widest of the
   columns, so a hint such as "auto-save speed" is drawn at the width its own text
@@ -812,16 +878,17 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/zvuk song.wav \
 
 | File | Role |
 |---|---|
-| `src/main.cpp` | argument parsing, default file candidates, the `AudioData`/`Player` lifetime the loader shares with the window |
+| `src/main.cpp` | argument parsing, default file candidates, the `AudioData`/`Player` lifetime the loader shares with the window, and the one `Metronome` the window is handed |
 | `src/appinfo.h` | the app name (`kAppName`), shared by the window title and the CMake target name; also `kAppVersion` and `kAppAuthor`, the two lines the window prints above its help hint |
 | `src/appicon.{h,cpp}` | the 64x64 RGBA window icon as a byte array, generated by `make_icons.sh` and set with `SDL_SetWindowIcon` |
 | `src/decoder.{h,cpp}` | WAV/MP3 → interleaved float frames plus a channel count; peak-normalised with headroom, more than two channels folded to stereo (dr_wav, minimp3) |
 | `src/stretcher.{h,cpp}` | Bungee Basic streaming wrapper (`Bungee::Stream<Bungee::Basic>`): one planar buffer per channel, a spill buffer for what the engine releases, and a closing pump that feeds silence until the frame count it owes is met |
-| `src/player.{h,cpp}` | feeder thread, output chunk queue, miniaudio device / pump fallback, speed-pitch-loop-seek state, the practice ramp, settings auto-save |
-| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, the speed-step and practice-step/max percentages, the left/right arrow skip step in seconds, `last_dir`, the `remember_window` toggle and stored window geometry, reset |
+| `src/player.{h,cpp}` | feeder thread, output chunk queue, miniaudio device / pump fallback, speed-pitch-loop-seek state, the practice ramp, settings auto-save, the output handover the metronome uses (`pause_output` / `resume_output`) |
+| `src/metronome.{h,cpp}` | the click and its clock: its own miniaudio device opened on `start()` and released on `stop()`, beats counted from rendered frames, one synthesised click per beat with the bar's first one accented, bpm 30–250 and 1–13 beats, `set_bpm()` re-anchoring the next beat mid-run |
+| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, the speed-step and practice-step/max percentages, the left/right arrow skip step in seconds, `last_dir`, the `remember_window` toggle and stored window geometry, the metronome's `metro_bpm` and `metro_beats`, reset |
 | `src/filepicker.{h,cpp}` | the system file dialog: on Linux, finds zenity or kdialog (or `$ZVUK_FILE_PICKER`), builds the command line starting at the folder of the file that was open, reads the answer back, empty for a cancel or for a machine with no picker; on Windows, one `GetOpenFileNameW` call over UTF-16, starting at the same folder and returning the choice as UTF-8 |
 | `src/waveform.{h,cpp}` | per-pixel min/max sample buckets for the visible window |
-| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the Load button and the file it hands to the loader, the practice-mode button, the default window size and the remembered geometry, the window icon |
+| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the waveform band and the tools band `Tab` puts in its place (the metronome's bars, boxes, `[-]`/`[+]`, Tap tempo and START, and the tap-rate averaging), the Load button and the file it hands to the loader, the practice-mode button, the default window size and the remembered geometry, the window icon |
 | `src/vendor_impl.cpp` | defines the `MINIAUDIO_IMPLEMENTATION` / `MINIMP3_IMPLEMENTATION` / `DR_WAV_IMPLEMENTATION` macros exactly once |
 | `build.sh` | configure + build (and optionally install / test / clean); every path is derived from its own location |
 | `deps.sh` | answers "which dependency prefix should we build against?" (env, `deps.txt`, or an existing cmake cache) |
@@ -836,6 +903,12 @@ calls and pushes `Chunk{data, speed_used, offset}` into the queue; the
 **miniaudio callback** (or the fallback pump thread) only consumes from the
 queue under a mutex. Seek and loop-back set `seek_pending_`, clear the queue and
 reset the stretcher, so they are heard on the next chunk as well.
+
+The metronome does not join that pipeline: it opens its own miniaudio device, and its
+own callback renders its own click, so the two never share a queue or a mutex.  What
+they share is the output device, and that is handed over rather than mixed —
+`Player::pause_output()` / `Player::resume_output()`, which is why a click and a song
+cannot be audible at the same time (see **Tools: the metronome**).
 
 ## Licence
 
