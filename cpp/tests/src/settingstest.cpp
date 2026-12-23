@@ -189,20 +189,25 @@ static void test_numeric_settings() {
     const std::string path = tmp("-percent.json");
     {
         Settings s(path);
-        check("defaults are 3 / 1 / 100 / 1 s",
+        check("defaults are 3 / 1 / 100 / 1 s / 100 bpm / 4 beats",
               s.speed_step_pct() == 3 && s.practice_step_pct() == 1 &&
-              s.practice_max_pct() == 100 && s.skip_step_sec() == 1);
+              s.practice_max_pct() == 100 && s.skip_step_sec() == 1 &&
+              s.metro_bpm() == 100 && s.metro_beats() == 4);
         check("an empty store keeps the defaults", !s.load() &&
                s.speed_step_pct() == 3 && s.practice_max_pct() == 100 &&
-               s.skip_step_sec() == 1);
+               s.skip_step_sec() == 1 && s.metro_bpm() == 100 &&
+               s.metro_beats() == 4);
 
         s.set_speed_step_pct(7);
         s.set_practice_step_pct(4);
         s.set_practice_max_pct(140);
         s.set_skip_step_sec(15);
+        s.set_metro_bpm(96);
+        s.set_metro_beats(3);
         check("setters hold their values",
               s.speed_step_pct() == 7 && s.practice_step_pct() == 4 &&
-              s.practice_max_pct() == 140 && s.skip_step_sec() == 15);
+              s.practice_max_pct() == 140 && s.skip_step_sec() == 15 &&
+              s.metro_bpm() == 96 && s.metro_beats() == 3);
 
         // Out of range is clamped, both ways: the UI can hand over whatever was
         // typed and read the answer back.
@@ -210,24 +215,31 @@ static void test_numeric_settings() {
         s.set_practice_step_pct(0);
         s.set_practice_max_pct(0);
         s.set_skip_step_sec(0);
+        s.set_metro_bpm(0);
+        s.set_metro_beats(0);
         check("the low ends of the ranges",
               s.speed_step_pct() == 1 && s.practice_step_pct() == 1 &&
-              s.practice_max_pct() == 50 && s.skip_step_sec() == 1);
+              s.practice_max_pct() == 50 && s.skip_step_sec() == 1 &&
+              s.metro_bpm() == 30 && s.metro_beats() == 1);
         s.set_speed_step_pct(999);
         s.set_practice_step_pct(999);
         s.set_practice_max_pct(999);
         s.set_skip_step_sec(999);
+        s.set_metro_bpm(999);
+        s.set_metro_beats(999);
         check("the high ends of the ranges",
               s.speed_step_pct() == 10 && s.practice_step_pct() == 5 &&
-              s.practice_max_pct() == 150 && s.skip_step_sec() == 60);
+              s.practice_max_pct() == 150 && s.skip_step_sec() == 60 &&
+              s.metro_bpm() == 250 && s.metro_beats() == 13);
     }
 
     {
         Settings s(path);
-        check("the four settings reload from disk",
+        check("the six settings reload from disk",
               s.load() && s.speed_step_pct() == 10 &&
               s.practice_step_pct() == 5 && s.practice_max_pct() == 150 &&
-              s.skip_step_sec() == 60);
+              s.skip_step_sec() == 60 && s.metro_bpm() == 250 &&
+              s.metro_beats() == 13);
     }
 
     {
@@ -236,7 +248,7 @@ static void test_numeric_settings() {
         std::ofstream f(path);
         f << "{\"speed_step_pct\": 3.7, \"practice_step_pct\": 99,\n"
              " \"practice_max_pct\": \"one hundred and ten\",\n"
-             " \"skip_step_sec\": 12.4}\n";
+             " \"skip_step_sec\": 12.4, \"metro_bpm\": 101.6, \"metro_beats\": 40}\n";
         f.close();
         Settings s(path);
         check("a hand-written file loads", s.load());
@@ -244,6 +256,8 @@ static void test_numeric_settings() {
         check("99 clamps to 5", s.practice_step_pct() == 5);
         check("a word falls back to 100", s.practice_max_pct() == 100);
         check("12.4 rounds to 12 s", s.skip_step_sec() == 12);
+        check("101.6 rounds to 102 bpm", s.metro_bpm() == 102);
+        check("40 beats clamps to 13", s.metro_beats() == 13);
 
         s.save();
         Settings repaired(path);
@@ -251,7 +265,8 @@ static void test_numeric_settings() {
               repaired.load() && repaired.speed_step_pct() == 4 &&
               repaired.practice_step_pct() == 5 &&
               repaired.practice_max_pct() == 100 &&
-              repaired.skip_step_sec() == 12);
+              repaired.skip_step_sec() == 12 &&
+              repaired.metro_bpm() == 102 && repaired.metro_beats() == 13);
     }
 
     {
@@ -262,7 +277,8 @@ static void test_numeric_settings() {
         Settings s(path);
         check("missing keys keep the defaults",
               s.load() && s.speed_step_pct() == 3 && s.practice_step_pct() == 1 &&
-              s.practice_max_pct() == 100 && s.skip_step_sec() == 1);
+              s.practice_max_pct() == 100 && s.skip_step_sec() == 1 &&
+              s.metro_bpm() == 100 && s.metro_beats() == 4);
     }
 
     {

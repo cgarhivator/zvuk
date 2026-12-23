@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "metronome.h"  // the metronome's ranges, which are written down once there
 
 // Per-file speed/pitch memory, kept in the settings file:
 // ~/.config/zvuk/settings.json, or %APPDATA%\zvuk\settings.json on Windows
@@ -29,6 +30,9 @@
 //     entries keep only what the last manual speed of a file was.
 //   * skip_step_sec is how many whole seconds the left/right arrows move the
 //     playhead.
+//   * metro_bpm / metro_beats are what the tools panel's metronome last ran at.
+//     Only the tempo and the meter are kept: whether it is running at all is a
+//     state of the window, like practice mode, and is never stored.
 //   * remember_window decides whether the window position and size are kept
 //     across runs; window holds what was last kept.
 class Settings {
@@ -59,6 +63,11 @@ public:
     // so every getter can be trusted by the UI and the player.  The skip step is
     // capped at a minute: past that the arrows are a jump around a long file
     // rather than a way of walking through one.
+    //
+    // The metronome's two numbers are the exception: their bounds belong to the
+    // metronome rather than to the store, so they come from src/metronome.h and
+    // are not repeated here.  The metronome, this store and the tools panel all
+    // clamp to the same pair of numbers.
     static constexpr int kDefaultSpeedStepPct = 3;
     static constexpr int kMinSpeedStepPct = 1, kMaxSpeedStepPct = 10;
     static constexpr int kDefaultPracticeStepPct = 1;
@@ -134,6 +143,15 @@ public:
     int skip_step_sec() const;
     void set_skip_step_sec(int seconds);   // records then writes
 
+    // The metronome's tempo and meter, as the tools panel left them.  Their bounds
+    // belong to the metronome rather than to this store, so they are the
+    // kMinMetroBpm / kMaxMetroBpm and kMinMetroBeats / kMaxMetroBeats of
+    // src/metronome.h; the setter clamps to them before recording.
+    int metro_bpm() const;
+    void set_metro_bpm(int bpm);   // records then writes
+    int metro_beats() const;
+    void set_metro_beats(int beats);   // records then writes
+
     size_t file_count() const;
 
     // Stored entries, name order: for the settings panel.
@@ -150,6 +168,8 @@ private:
     int practice_step_pct_ = kDefaultPracticeStepPct;
     int practice_max_pct_ = kDefaultPracticeMaxPct;
     int skip_step_sec_ = kDefaultSkipStepSec;
+    int metro_bpm_ = kDefaultMetroBpm;
+    int metro_beats_ = kDefaultMetroBeats;
     std::map<std::string, Entry> files_;
     mutable std::mutex mtx_;
 };

@@ -307,6 +307,8 @@ if [ "$VERIFY" = 1 ]; then
             exit 1; }
         grep -q '"skip_step_sec"' "$settings_unix" || {
             echo "winbuild.sh: $settings_unix has no skip_step_sec" >&2; exit 1; }
+        grep -q '"metro_bpm"' "$settings_unix" || {
+            echo "winbuild.sh: $settings_unix has no metro_bpm" >&2; exit 1; }
         # A second run reads that file and writes it again; last_dir is only in it
         # if the run read it back out of the file (it comes from the opened file).
         win_gate "settings read back" 0 test.wav --no-audio --autoexit 1

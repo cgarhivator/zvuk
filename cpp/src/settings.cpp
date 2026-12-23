@@ -324,6 +324,8 @@ bool Settings::load() {
     practice_step_pct_ = kDefaultPracticeStepPct;
     practice_max_pct_ = kDefaultPracticeMaxPct;
     skip_step_sec_ = kDefaultSkipStepSec;
+    metro_bpm_ = kDefaultMetroBpm;
+    metro_beats_ = kDefaultMetroBeats;
     if (path_.empty())
         return false;
 
@@ -383,6 +385,12 @@ bool Settings::load() {
                                     kMaxPracticeMaxPct, kDefaultPracticeMaxPct);
     skip_step_sec_ = read_number(root, "skip_step_sec", kMinSkipStepSec,
                                  kMaxSkipStepSec, kDefaultSkipStepSec);
+    // The metronome's bounds come from the metronome itself, so a settings file
+    // that claims 300 BPM arrives as 250 rather than as something no click can do.
+    metro_bpm_ = read_number(root, "metro_bpm", kMinMetroBpm, kMaxMetroBpm,
+                             kDefaultMetroBpm);
+    metro_beats_ = read_number(root, "metro_beats", kMinMetroBeats,
+                               kMaxMetroBeats, kDefaultMetroBeats);
 
     if (const Value* files = root.member("files"); files && files->kind == Value::kObject) {
         for (const auto& kv : files->members) {
@@ -427,6 +435,8 @@ bool Settings::save() {
     out += "  \"practice_step_pct\": " + std::to_string(practice_step_pct_) + ",\n";
     out += "  \"practice_max_pct\": " + std::to_string(practice_max_pct_) + ",\n";
     out += "  \"skip_step_sec\": " + std::to_string(skip_step_sec_) + ",\n";
+    out += "  \"metro_bpm\": " + std::to_string(metro_bpm_) + ",\n";
+    out += "  \"metro_beats\": " + std::to_string(metro_beats_) + ",\n";
     // Same idea as last_dir: no geometry at all is left out rather than written
     // as a meaningless 0x0 box.
     if (window_.width > 0 && window_.height > 0) {
@@ -697,6 +707,40 @@ void Settings::set_skip_step_sec(int seconds) {
         if (seconds == skip_step_sec_)
             return;   // nothing changed: no rewrite
         skip_step_sec_ = seconds;
+    }
+    save();
+}
+
+int Settings::metro_bpm() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return metro_bpm_;
+}
+
+// Clamped to the metronome's own 30..250: a tempo outside that is not a tempo the
+// click can keep, and the panel's slider has no room for it either.
+void Settings::set_metro_bpm(int bpm) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        bpm = std::max(kMinMetroBpm, std::min(kMaxMetroBpm, bpm));
+        if (bpm == metro_bpm_)
+            return;   // nothing changed: no rewrite
+        metro_bpm_ = bpm;
+    }
+    save();
+}
+
+int Settings::metro_beats() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return metro_beats_;
+}
+
+void Settings::set_metro_beats(int beats) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        beats = std::max(kMinMetroBeats, std::min(kMaxMetroBeats, beats));
+        if (beats == metro_beats_)
+            return;   // nothing changed: no rewrite
+        metro_beats_ = beats;
     }
     save();
 }

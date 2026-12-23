@@ -9,9 +9,10 @@
 # file that is not there must read as empty rather than as defaults.  An unset
 # last_dir - the folder the "Load" picker starts in - and a window that was never
 # kept are left out of the file, and a store written before those settings existed
-# must still read.  The four panel numbers - the percent steps and the seconds an
-# arrow moves the playhead - are written every time, and a file without them reads
-# them as their defaults.
+# must still read.  The six numbers - the percent steps, the seconds an arrow
+# moves the playhead, and the metronome's tempo and meter - are written every
+# time, a file without them reads them as their defaults, and a hand-edited number
+# outside its range reads back clamped.
 #
 #   sh tests/storecheck.sh          needs tests/bin/t_store (tests/run.sh builds it)
 set -e
@@ -66,6 +67,8 @@ speed_step_pct 5
 practice_step_pct 2
 practice_max_pct 125
 skip_step_sec 7
+metro_bpm 96
+metro_beats 3
 count 3
 entry plain.wav - -1.500000
 entry song.mp3 0.970000 -1.500000
@@ -97,6 +100,8 @@ speed_step_pct 3
 practice_step_pct 1
 practice_max_pct 100
 skip_step_sec 1
+metro_bpm 100
+metro_beats 4
 count 0
 EOF
 compare "defaults wrote, C++ reads them back" "$TMP/cpp_reads_empty.txt" "$TMP/want_empty.txt"
@@ -126,10 +131,45 @@ speed_step_pct 3
 practice_step_pct 1
 practice_max_pct 100
 skip_step_sec 1
+metro_bpm 100
+metro_beats 4
 count 1
 entry test.wav 1.120000 2.000000
 EOF
 compare "an older store file still reads" "$TMP/cpp_reads_old.txt" "$TMP/want_old.txt"
+
+# A file somebody edited by hand, every number outside the range it belongs to.
+# Each one reads back clamped - including the metronome pair, whose bounds are the
+# metronome's own in src/metronome.h rather than numbers the store invented.
+cat > "$TMP/edged_store.json" <<'EOF'
+{
+  "version": 1,
+  "save_speed": true,
+  "save_pitch": true,
+  "speed_step_pct": 99,
+  "practice_step_pct": 0,
+  "practice_max_pct": 5000,
+  "skip_step_sec": 3600,
+  "metro_bpm": 4000,
+  "metro_beats": 0
+}
+EOF
+"$STORE" read "$TMP/edged_store.json" > "$TMP/cpp_reads_edged.txt"
+cat > "$TMP/want_edged.txt" <<'EOF'
+save_speed 1
+save_pitch 1
+last_dir -
+remember_window 0
+window -
+speed_step_pct 10
+practice_step_pct 1
+practice_max_pct 150
+skip_step_sec 60
+metro_bpm 250
+metro_beats 1
+count 0
+EOF
+compare "hand-edited numbers clamp" "$TMP/cpp_reads_edged.txt" "$TMP/want_edged.txt"
 
 # A file that is not there must read as empty, not as defaults.
 if "$STORE" read "$missing" >/dev/null 2>&1; then

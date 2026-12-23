@@ -18,6 +18,8 @@
 //   practice_step_pct 2
 //   practice_max_pct 125
 //   skip_step_sec 7
+//   metro_bpm 96
+//   metro_beats 3
 //   count 3
 //   entry test.wav 1.120000 2.000000
 //   entry plain.wav - -1.500000
@@ -42,12 +44,14 @@ static void dump(const Settings& s) {
     else
         printf("window %d %d %d %d %d\n", g.x, g.y, g.width, g.height,
                g.has_position ? 1 : 0);
-    // The four numbers the panel sets: each one always written, and each one read
+    // The six numbers the panels set: each one always written, and each one read
     // back as its own default when the file predates it.
     printf("speed_step_pct %d\n", s.speed_step_pct());
     printf("practice_step_pct %d\n", s.practice_step_pct());
     printf("practice_max_pct %d\n", s.practice_max_pct());
     printf("skip_step_sec %d\n", s.skip_step_sec());
+    printf("metro_bpm %d\n", s.metro_bpm());
+    printf("metro_beats %d\n", s.metro_beats());
     auto all = s.entries();
     printf("count %zu\n", all.size());
     for (const auto& kv : all) {
@@ -87,6 +91,11 @@ int main(int argc, char** argv) {
         s.set_practice_step_pct(2);
         s.set_practice_max_pct(125);
         s.set_skip_step_sec(7);
+        // Away from 100 and 4 as well, for the same reason: these two are the
+        // metronome's bounds rather than the store's own, and the fixture has to
+        // prove the values travel rather than the defaults being re-applied.
+        s.set_metro_bpm(96);
+        s.set_metro_beats(3);
         s.set_speed("test.wav", 1.12);
         s.set_pitch("test.wav", 2.0);
         s.set_speed("song.mp3", 0.97);

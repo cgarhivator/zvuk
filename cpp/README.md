@@ -630,7 +630,8 @@ pitches** button.  `W` flips the window toggle without opening the panel.
 
 A number row is edited by clicking it: a caret appears, you type up to three
 digits, `Backspace` deletes one of them, and `Enter` or `Tab` commits the value
-clamped into its range.  Clicking
+clamped into its range — `Tab` closes the panel on the way through, whatever else
+it was open over.  Clicking
 another row, pressing `S`, or clicking outside the panel commits it first;
 `Escape` drops the edit only and leaves the panel open.  Nothing is quit by a key
 any more: the **X** in the top-right corner, or the window's own close button, ends
@@ -652,6 +653,8 @@ on — the one playing now is left alone.
     "practice_step_pct": 1,
     "practice_max_pct": 100,
     "skip_step_sec": 1,
+    "metro_bpm": 100,
+    "metro_beats": 4,
     "last_dir": "/home/you/music",
     "remember_window": true,
     "window": {"x": 240, "y": 180, "width": 1440, "height": 720, "has_position": true},
@@ -663,10 +666,15 @@ on — the one playing now is left alone.
 
   `last_dir` and `window` are left out entirely when there is nothing to remember,
   which is also how a store written before those settings existed reads: an absent
-  key is a default, not a broken file.  The four numbers are the exception: they
+  key is a default, not a broken file.  The six numbers are the exception: they
   are always written, a store written before one of them existed reads that one as
   its default, and a value out of range reads back clamped, so a hand-edited file
-  cannot put the player somewhere the keys could not take it.
+  cannot put the player somewhere the keys could not take it.  The panel's four
+  rows are four of them; the last two are the metronome's tempo and meter, which
+  have no row in that panel at all — the tools panel is what sets them and saves
+  them, and their bounds are the metronome's own (30–250 BPM, 1–13 beats).  Only
+  the numbers are stored: whether the click is running at the moment you quit is a
+  state of the window, like practice mode, and the next run opens with it stopped.
 
 * Each file is keyed by its **name**, not its full path, so the same song found in
   another folder keeps its speed and pitch.
