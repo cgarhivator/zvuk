@@ -47,7 +47,7 @@ cmake --build "$CPP/build" -j"$JOBS" >/dev/null
 
 DIR=$(ls -d "$CPP/build/CMakeFiles/"*".dir" | head -1)
 O=$DIR/src
-CORE="$O/decoder.cpp.o $O/waveform.cpp.o $O/stretcher.cpp.o $O/player.cpp.o $O/settings.cpp.o $O/filepicker.cpp.o $O/appicon.cpp.o $O/vendor_impl.cpp.o"
+CORE="$O/decoder.cpp.o $O/waveform.cpp.o $O/stretcher.cpp.o $O/player.cpp.o $O/metronome.cpp.o $O/settings.cpp.o $O/filepicker.cpp.o $O/appicon.cpp.o $O/vendor_impl.cpp.o"
 UIO="$O/ui.cpp.o"
 SDL="-lSDL2 -lSDL2_ttf"
 
@@ -108,6 +108,7 @@ link storecheck "$O/settings.cpp.o" "" t_store
 link decodertest "$CORE" "" t_decode
 link bypasstest "$CORE" "" t_bypass
 link stereotest "$CORE" "" t_stereo
+link metronometest "$O/metronome.cpp.o $O/vendor_impl.cpp.o" "" t_metro
 
 echo "--- harnesses ($(ls -1 data | tr '\n' ' '))"
 run speedladder t_speed test.wav 3
@@ -134,6 +135,17 @@ if timeout 300 "$BIN/t_decode" "$DATA" "$TMP" > "$TMP/decode.log" 2>&1; then
 else
     sed 's/^/    /' "$TMP/decode.log"
     echo "    decode FAIL (tests/tmp/decode.log)"
+    STATUS=1
+fi
+
+# The metronome is a clock and a click rather than a file reader, so it is checked
+# by pumping render() into buffers: no sound card (no_audio), no fixture, no args.
+echo "--- metronome"
+if timeout 300 "$BIN/t_metro" > "$TMP/metro.log" 2>&1; then
+    sed 's/^/    /' "$TMP/metro.log"
+else
+    sed 's/^/    /' "$TMP/metro.log"
+    echo "    metronome FAIL (tests/tmp/metro.log)"
     STATUS=1
 fi
 
@@ -204,13 +216,14 @@ if [ "$ASAN" = 1 ]; then
     fi
     cmake --build "$B2" -j"$JOBS" >/dev/null
     D2=$(ls -d "$B2/CMakeFiles/"*".dir" | head -1)/src
-    C2="$D2/decoder.cpp.o $D2/waveform.cpp.o $D2/stretcher.cpp.o $D2/player.cpp.o $D2/settings.cpp.o $D2/filepicker.cpp.o $D2/appicon.cpp.o $D2/vendor_impl.cpp.o"
+    C2="$D2/decoder.cpp.o $D2/waveform.cpp.o $D2/stretcher.cpp.o $D2/player.cpp.o $D2/metronome.cpp.o $D2/settings.cpp.o $D2/filepicker.cpp.o $D2/appicon.cpp.o $D2/vendor_impl.cpp.o"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/stress.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_stress_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/seekrace.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_seek_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/settingstest.cpp" $C2 "$D2/ui.cpp.o" $INC $LIBS $SDL -fsanitize=address -o "$BIN/t_settings_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/opentest.cpp" $C2 "$D2/ui.cpp.o" $INC $LIBS $SDL -fsanitize=address -o "$BIN/t_open_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/bypasstest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_bypass_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/practicetest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_practice_asan"
+    eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/metronometest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_metro_asan"
     echo "--- AddressSanitizer (every Player call instrumented)"
     run stress_asan t_stress_asan test.wav 3
     run seekrace_asan t_seek_asan test.wav 3
@@ -218,6 +231,16 @@ if [ "$ASAN" = 1 ]; then
     run opentest_asan t_open_asan test.wav 1
     run bypasstest_asan t_bypass_asan long22.wav 1
     run practicetest_asan t_practice_asan test.wav 3
+    # The metronome writes into the buffers miniaudio hands it, which is exactly the
+    # pointer arithmetic ASAN is for.  It needs no fixture.
+    echo "--- metronome (AddressSanitizer)"
+    if timeout 300 "$BIN/t_metro_asan" > "$TMP/metro_asan.log" 2>&1; then
+        sed 's/^/    /' "$TMP/metro_asan.log"
+    else
+        sed 's/^/    /' "$TMP/metro_asan.log"
+        echo "    metronome_asan FAIL (tests/tmp/metro_asan.log)"
+        STATUS=1
+    fi
 fi
 
 echo "--- $([ "$STATUS" = 0 ] && echo "all harnesses clean" || echo "SOME HARNESS FAILED")"

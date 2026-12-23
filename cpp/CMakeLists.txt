@@ -151,6 +151,7 @@ add_executable(${APP_TARGET}
     src/waveform.cpp
     src/stretcher.cpp
     src/player.cpp
+    src/metronome.cpp
     src/settings.cpp
     src/filepicker.cpp
     src/appicon.cpp

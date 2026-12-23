@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-FileCopyrightText: 2026 Ivan Arsic
+#pragma once
+
+#include <atomic>
+#include <vector>
+
+typedef struct ma_device ma_device;
+
+// Metronome ranges.  30 to 250 BPM covers everything from a slow practice
+// rendition to the fastest reasonable tempo, and 1 to 13 beats per measure covers
+// every meter in normal use, the 13 being an odd one people actually count
+// (7 + 6 or 5 + 3 + 5).  The defaults are the pair most people expect a
+// metronome to open with.
+inline constexpr int kDefaultMetroBpm = 100;
+inline constexpr int kMinMetroBpm = 30, kMaxMetroBpm = 250;
+inline constexpr int kDefaultMetroBeats = 4;
+inline constexpr int kMinMetroBeats = 1, kMaxMetroBeats = 13;
+
+// The metronome's own output stream.  It is nothing to do with the loaded file:
+// a click is synthesised, not played, so the metronome has a rate of its own and
+// works with no file loaded at all.  44100 Hz stereo is what every sound card
+// will take without converting.
+inline constexpr int kMetroSampleRate = 44100;
+inline constexpr int kMetroChannels = 2;
+
+// A metronome: its own audio output device and a click synthesised from a
+// decaying sine, so the app needs no sample file and no asset.
+//
+// The metronome and a playing file are never sounding at the same time, so
+// nothing here mixes with Player's audio: while this runs, the UI pauses
+// playback and hands the sound card over (Player::pause_output()).  That keeps
+// both paths simple -- the click never rides on top of the file, and the file is
+// never trimmed around a click.
+//
+// Everything counts FRAMES, like Player: one sample of every channel.  Beat
+// times live on an exact frame grid (see render()), which keeps 30..250 BPM
+// values that do not divide into whole sample counts from drifting over a long
+// run: the rounding error never accumulates, because each beat is placed from
+// the grid rather than from the end of the previous one.
+class Metronome {
+public:
+    // 'no_audio' opens no sound card: render() still advances the beat clock, so
+    // a test harness can pump frames and measure the spacing without a device.
+    Metronome(int sample_rate = kMetroSampleRate, bool no_audio = false);
+    ~Metronome();
+
+    Metronome(const Metronome&) = delete;
+    Metronome& operator=(const Metronome&) = delete;
+
+    // Tempo and meter, clamped into the ranges above.  Changing either while the
+    // metronome runs takes effect on the next beat rather than restarting the
+    // run, so dragging a slider does not stutter or machine-gun clicks.
+    void set_bpm(int bpm);
+    int bpm() const;
+    void set_beats(int beats);
+    int beats() const;
+
+    // The device is opened in start() and released in stop(), so a metronome that
+    // is not running holds nothing: the sound card stays free for playback.
+    // start() returns false when no output could be opened, leaving the metronome
+    // stopped.
+    bool start();
+    void stop();
+    bool running() const;
+
+    // Body of the device callback: zeroes 'frames' frames of stereo output and
+    // writes whatever clicks fall in them, returning how many frames were filled.
+    // Public because the test harnesses pump it directly, the same way they pump
+    // Player::consume().  Only the audio thread (or a test) calls it.
+    unsigned int render(float* out, unsigned int frames);
+
+    int sample_rate() const { return sr_; }
+
+    // Frames per beat at the current tempo: 44100 * 60 / 100 is 26460 at 100 BPM.
+    // Beat times are placed on round(this * beat number), so this is the exact
+    // spacing render() aims for rather than what it happens to produce.
+    double beat_period_frames() const;
+
+    // How many clicks render() has placed since start().  Tests count them; the
+    // UI does not need them.
+    unsigned long clicks() const { return clicks_.load(std::memory_order_relaxed); }
+
+private:
+    void build_clicks();
+    void reset_clock();
+
+    const int sr_;
+    const bool no_audio_;
+
+    // Read by the audio thread, written by the UI thread.
+    std::atomic<int> bpm_{kDefaultMetroBpm};
+    std::atomic<int> beats_{kDefaultMetroBeats};
+    std::atomic<bool> running_{false};
+    // Set by the setters, taken by render(): the beat grid moves to the new
+    // tempo on the audio thread, so the grid below stays single-threaded.
+    std::atomic<bool> realign_{false};
+    std::atomic<unsigned long> clicks_{0};
+
+    // One click each, laid out at construction from sr_: an accented downbeat and
+    // a plain beat.  Mono; render() writes the same value to every channel.
+    std::vector<float> click_accent_;
+    std::vector<float> click_plain_;
+
+    ma_device* device_ = nullptr;
+
+    // Only the audio thread (or a test pumping render()) touches these: where the
+    // first frame of the current buffer sits on the frame timeline, when the next
+    // click starts on that timeline, and which beat of the measure it is.
+    long long frame_ = 0;
+    double next_beat_ = 0.0;
+    int beat_index_ = 0;
+    // The part of a click that ran past the end of the buffer being filled.  A
+    // click is 1234 frames at 44100 Hz against a 512 frame buffer, so nearly
+    // every click is written across two or three buffers; this is what carries it
+    // instead of cutting it, which would cut a sine mid-cycle and click.
+    std::vector<float> tail_;
+};
