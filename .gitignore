@@ -29,3 +29,8 @@ cpp/deps.txt
 # cpp/make_icons.sh copies what the app ships into cpp/appimage/ and
 # cpp/src/appicon.{h,cpp}, and those generated files are committed instead.
 design/
+
+# the scratch list for this checkout: it is not part of the program, so it is
+# kept in the working directory only, untracked by
+# "git rm --cached TODO.md" and ignored here.
+TODO.md
