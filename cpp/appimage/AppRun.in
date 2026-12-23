@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: 2026 Ivan Arsic
+# Entry point of the AppImage (the AppImage runtime runs this instead of the
+# executable directly, so the paths below are relative to the mounted image).
+#
+# "$0" is inside the mounted AppDir, so $HERE is its root: the binary lives in
+# usr/bin and its RUNPATH ($ORIGIN/../lib) finds usr/lib by itself.
+set -eu
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+exec "$HERE/usr/bin/@APP_SLUG@" "$@"

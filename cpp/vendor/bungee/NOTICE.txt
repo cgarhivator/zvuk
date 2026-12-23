@@ -1,0 +1,113 @@
+Bungee audio stretcher - provenance and notices
+===============================================
+
+Zvuk's time-stretching engine (`cpp/src/stretcher.cpp` calls `Bungee::Stretcher`)
+is a third-party component.  It is not covered by this repository's
+GPL-2.0-or-later licence: it is copyright (C) 2020-2026 Parabola Research Limited
+and is used under the Mozilla Public License, version 2.0, reproduced verbatim in
+`LICENSE.txt` next to this file.
+
+What sits in this repository
+----------------------------
+
+    cpp/vendor/bungee/bungee/Bungee.h    unmodified SDK header  (MPL-2.0)
+    cpp/vendor/bungee/bungee/Modes.h     unmodified SDK header  (MPL-2.0)
+    cpp/vendor/bungee/bungee/Stream.h    unmodified SDK header  (MPL-2.0)
+    cpp/vendor/lib/libbungee.so          unmodified prebuilt shared library from
+                                         the same SDK release   (MPL-2.0)
+    cpp/vendor/bungee/VERSION.txt        the SDK release these files came from
+
+Every header opens with `Copyright (C) 2020-2026 Parabola Research Limited` and
+`SPDX-License-Identifier: MPL-2.0` exactly as upstream wrote them, and nothing in
+this vendor tree carries Zvuk's own SPDX headers.  `libbungee.so` has SONAME
+`libbungee.so` and needs only `libstdc++`, `libm`, `libgcc_s` and `libc`, so it
+adds no further shared library to the AppImage.
+
+Where it came from
+------------------
+
+Bungee Basic SDK v2.4.43, `linux-x86_64` build, from
+https://bungee.parabolaresearch.com/bungee-downloads.html.  The bundled
+`libbungee.so` is byte-identical to the one in that download:
+
+    md5 5e27bc19b6ff2b0a34c1a8ee03897c36   112304 bytes
+
+Source form of the MPL-covered code
+-----------------------------------
+
+MPL-2.0 grants its rights per file rather than per work, so the covered files
+here are the three headers and whatever of Bungee's own code is inside
+`libbungee.so`.  Their source is published by the copyright holder at
+https://github.com/bungee-audio-stretch/bungee under MPL-2.0, which is also what
+GitHub reports as that repository's licence.  Anyone who receives Zvuk can read
+and build that source for the same release, and may use those files under MPL-2.0
+on their own terms.
+
+How Zvuk's GPL and Bungee's MPL fit together
+-------------------------------------------
+
+MPL-2.0 is weak copyleft: it keeps Covered Software open but places no constraint
+on the files it is merely combined with, which is what lets a proprietary program
+link it at all.  It also goes the other way.  Section 2.3, "Additional
+Permissions", lets a recipient of Covered Software be offered the right to use it
+under a Secondary License, and names GPL-2.0 or any later version as one.  Zvuk
+offers exactly that, so distributing Zvuk as a whole conveys the combined work
+under GPL-2.0-or-later while the Bungee files themselves stay MPL-2.0 and keep
+the notices above.  Nothing here relicenses Bungee.
+
+Third-party code already inside libbungee.so
+--------------------------------------------
+
+Bungee's own legal notices (https://bungee.parabolaresearch.com/notices) credit
+the third-party projects its library is built on.  Two of them are inside the
+binary Zvuk redistributes - their symbols are visible in `libbungee.so` - so
+their notices travel with the AppImage.
+
+pffft, by Julien Pommier, statically linked.  Its licence requires the following
+notice to be reproduced in the documentation or materials provided with a binary
+distribution, which is what this file is for:
+
+    Copyright (c) 2013  Julien Pommier ( pommier@modartt.com )
+
+    Based on original fortran 77 code from FFTPACKv4 from NETLIB, authored by
+    Dr Paul Swarztrauber of NCAR, in 1985.
+
+    As confirmed by the NCAR fftpack software curators, the following FFTPACKv5
+    license applies to FFTPACKv4 sources.  My changes are released under the
+    same terms.
+
+    FFTPACK license:
+
+    Copyright (c) 2004 the University Corporation for Atmospheric Research
+    ("UCAR").  All rights reserved.  Developed by NCAR's Computational and
+    Information Systems Laboratory, UCAR, www.cisl.ucar.edu.
+
+    Redistribution and use of the Software in source and binary forms, with or
+    without modification, is permitted provided that the following conditions
+    are met:
+
+    - Neither the names of NCAR's Computational and Information Systems
+      Laboratory, the University Corporation for Atmospheric Research, nor the
+      names of its sponsors or contributors may be used to endorse or promote
+      products derived from this Software without specific prior written
+      permission.
+
+    - Redistributions of source code must retain the above copyright notices,
+      this list of conditions, and the disclaimer below.
+
+    - Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions, and the disclaimer below in the documentation
+      and/or other materials provided with the distribution.
+
+    THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING, BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    CONTRIBUTORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, INDIRECT,
+    INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES OR ANY LIABILITY
+    WHATSOEVER, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+    WITH THE SOFTWARE.
+
+Eigen, the C++ linear-algebra library Bungee's FFT and resampling code is written
+against (MPL-2.0 from Eigen 3.4 onward, LGPL-3.0-or-later before that), source at
+https://eigen.tuxfamily.org.
