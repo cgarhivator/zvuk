@@ -1,0 +1,31 @@
+# build trees, bundled libraries and test scratch space
+cpp/build/
+cpp/build-win/
+cpp/dist/
+cpp/dist-win/
+cpp/tests/bin/
+cpp/tests/build/
+cpp/tests/tmp/
+cpp/tests/build-asan/
+
+# the Windows build's SDL2 download cache (cpp/winbuild.sh)
+cpp/windeps/
+
+# AppImage staging directory, the downloaded appimagetool/mksquashfs, and the
+# single-file builds they produce (cpp/appimage.sh)
+cpp/appdir/
+cpp/tools/
+*.AppImage
+
+# machine-specific: the dependency prefix this machine builds against (see
+# cpp/deps.sh).  Written by "sh cpp/build.sh --prefix <path>".
+cpp/deps.txt
+
+# generated screenshots and run logs
+*.bmp
+*.log
+
+# the icon artwork (design/icon.png), kept out of the repository on purpose:
+# cpp/make_icons.sh copies what the app ships into cpp/appimage/ and
+# cpp/src/appicon.{h,cpp}, and those generated files are committed instead.
+design/
