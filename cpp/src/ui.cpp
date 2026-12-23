@@ -1053,6 +1053,38 @@ void Ui::draw() {
         draw_help_overlay();
     if (show_settings_)
         draw_settings_overlay();
+
+    // 7. The 'X' that quits, in the top-right corner of the waveform.  It comes
+    // last so it stays visible and clickable over an open overlay, which is
+    // where the window would otherwise have no way out but its titlebar.
+    {
+        const int edge = 10;   // its inset from the window's top-right corner
+        const int pad = 10;    // air between the glyph and the box around it
+        SDL_Texture* glyph = text(font_bold_, "X", rgb(120, 180, 255));
+        int gw = 0, gh = 0;
+        if (glyph)
+            SDL_QueryTexture(glyph, nullptr, nullptr, &gw, &gh);
+        if (gh == 0)
+            gh = 21;  // the line height the panel's own fallback uses
+        const int box_w = gh + 2 * pad, box_h = box_w;  // a square, glyph centred
+        SDL_Rect box{width_ - box_w - edge, edge, box_w, box_h};
+        SDL_SetRenderDrawColor(renderer_, 24, 26, 32, 255);
+        SDL_RenderFillRect(renderer_, &box);
+        SDL_SetRenderDrawColor(renderer_, 70, 130, 240, 255);
+        SDL_Rect borders[4] = {
+            {box.x, box.y, box.w, 1},
+            {box.x, box.y + box.h - 1, box.w, 1},
+            {box.x, box.y, 1, box.h},
+            {box.x + box.w - 1, box.y, 1, box.h},
+        };
+        for (const SDL_Rect& r : borders)
+            SDL_RenderFillRect(renderer_, &r);
+        if (glyph) {
+            SDL_Rect dst{box.x + (box.w - gw) / 2, box.y + (box.h - gh) / 2, gw, gh};
+            SDL_RenderCopy(renderer_, glyph, nullptr, &dst);
+        }
+        close_button_ = box;
+    }
 }
 
 // Waveform, loops and playhead, for the file currently attached.  The view is
@@ -1239,9 +1271,9 @@ void Ui::draw_help_overlay() {
         {"P", "Practice: +" + std::to_string(prac_step) + "% per rep, cap " +
                std::to_string(prac_max) + "%"},
         {"F1", "Toggle this help menu"},
-        {"S", "Open / close the settings panel"},
+        {"S / Esc", "Open / close the settings panel"},
         {"W", "Remember window position and size, on / off"},
-        {"ESC", "Quit application"},
+        {"X button", "Quit (top-right corner of the window)"},
     };
     const int rows = static_cast<int>(sizeof(shortcuts) / sizeof(shortcuts[0]));
 
@@ -1416,7 +1448,7 @@ void Ui::draw_settings_overlay() {
     int reset_w = 0, reset_h = 0;
     measure(reset, reset_w, reset_h);
 
-    SDL_Texture* footer = text(font_, "S or click outside this box to close",
+    SDL_Texture* footer = text(font_, "S, Esc or click outside this box to close",
                                rgb(120, 180, 255));
     int footer_w = 0, footer_h = 0;
     measure(footer, footer_w, footer_h);
@@ -1606,12 +1638,23 @@ void Ui::draw_settings_overlay() {
     }
 }
 
-// Left click: the Settings, Practice and Load buttons and the settings overlay
-// rows are handled here; with the overlay open, a click anywhere else closes it,
-// after committing whatever number was being typed in.  A click on a number's row
-// starts typing in it; a click on its [-] or [+] steps it.  A click on the
-// waveform seeks, exactly as before.
+// Left click: the quit 'X', the Settings, Practice and Load buttons and the
+// settings overlay rows are handled here; with the overlay open, a click anywhere
+// else closes it, after committing whatever number was being typed in.  A click on
+// a number's row starts typing in it; a click on its [-] or [+] steps it.  A click
+// on the waveform seeks, exactly as before.
 void Ui::handle_left_click(int x, int y) {
+    // The 'X' first, in both states: it is drawn over an open overlay, and a click
+    // meant for it must not be read as "clicked outside the panel".  Quitting
+    // dismisses whatever overlay was open on the way.
+    if (point_in(close_button_, x, y)) {
+        commit_edit();
+        show_settings_ = false;
+        show_help_ = false;
+        quitting_ = true;
+        return;
+    }
+
     if (show_settings_) {
         if (point_in(settings_button_, x, y)) {
             commit_edit();
@@ -1792,13 +1835,13 @@ int Ui::run(double exit_after_seconds, const std::string& dump_path, bool show_h
                 case SDL_KEYDOWN:
                     if (e.key.keysym.sym == SDLK_ESCAPE) {
                         // Escape gives up a number being typed in first, keeping the
-                        // panel open; then it closes the panel; then it quits.
+                        // panel open; then it closes the panel.  It no longer quits:
+                        // that is the 'X' in the top-right corner, or the window's
+                        // own close button (SDL_QUIT).
                         if (edit_row_ >= 0)
                             cancel_edit();
                         else if (show_settings_)
-                            show_settings_ = false;  // close the modal first
-                        else
-                            running = false;
+                            show_settings_ = false;  // close the modal
                     } else {
                         handle_key(e);
                     }
@@ -1814,6 +1857,13 @@ int Ui::run(double exit_after_seconds, const std::string& dump_path, bool show_h
         Uint64 frame_start = SDL_GetTicks();
         draw();
         SDL_RenderPresent(renderer_);
+
+        // Quitting: the window's own close button ends the loop at once; the 'X' at
+        // the end of the frame it was clicked in.
+        if (quitting_) {
+            running = false;
+            break;
+        }
 
         bool time_up = exit_after_seconds > 0.0 &&
                        (SDL_GetTicks() - start_ms) / 1000.0 >= exit_after_seconds;

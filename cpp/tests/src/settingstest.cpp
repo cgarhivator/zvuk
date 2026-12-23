@@ -577,8 +577,8 @@ static void test_ui(const AudioData& audio, const std::string& title) {
         check("the panel closed again", !ui.settings_open());
     }
 
-    // 6. The bottom-panel button opens it again; Esc closes it instead of
-    //    quitting, and the app keeps running.
+    // 6. The bottom-panel button opens it again; Esc closes the panel and the help
+    //    overlay instead of quitting, and the 'X' in the corner is what quits.
     {
         SDL_Rect c = center_of(ui.settings_button());
         push_click(c.x, c.y);
@@ -607,21 +607,60 @@ static void test_ui(const AudioData& audio, const std::string& title) {
         check("'F1' replaces the settings modal",
               ui.help_open() && !ui.settings_open());
 
-        // Esc only defers to the settings panel: with the help overlay open it
-        // still quits, exactly as before.
+        // Escape no longer quits, not even with the help overlay open: it leaves
+        // the overlay where it is.  F1 is what closes the overlay.
+        push_key(SDLK_ESCAPE);
+        ui.run(0.2);
+        check("Esc leaves the help overlay open", ui.help_open());
         t0 = std::chrono::steady_clock::now();
         push_key(SDLK_ESCAPE);
         ui.run(1.0);
         ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                  std::chrono::steady_clock::now() - t0).count();
-        check("Esc quits while the help overlay is open", ms < 600);
+        check("Esc with the help overlay open does not quit", ms > 700);
+        push_key(SDLK_F1);
+        ui.run(0.2);
+        check("F1 closes the help overlay", !ui.help_open());
+
+        // The 'X' in the top-right corner is the way out: it lies inside the
+        // window, and clicking it ends the run.  It dismisses an open panel on the
+        // way, so a click meant for it is never read as "clicked outside".
+        SDL_Rect live = ui.window_geometry();
+        SDL_Rect xb = ui.close_button();
+        check("the X button is laid out in the top-right corner",
+              xb.w > 0 && xb.h > 0 && xb.x > live.w / 2 && xb.y < live.h / 2 &&
+              xb.x + xb.w <= live.w && xb.y + xb.h <= live.h);
+
+        // The 'X' sits inside the waveform, where a click seeks.  Its hit rect is
+        // its own: a click in the same band a hand's breadth to the left of it
+        // seeks across the file as it always did, and asks for nothing.
+        push_click(120, 20);
+        ui.run(0.3);
+        const double from_left = player.current_logical_time();
+        push_click(xb.x - 30, 20);
+        ui.run(0.3);
+        check("a click beside the X still seeks",
+              player.current_logical_time() > from_left + 3.0);
+        check("and is not taken for the X", !ui.quitting());
+
+        push_key(SDLK_s);
+        ui.run(0.2);
+        check("the panel is open for the X to close", ui.settings_open());
+        SDL_Rect xc = center_of(xb);
+        push_click(xc.x, xc.y);
+        t0 = std::chrono::steady_clock::now();
+        ui.run(3.0);
+        ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now() - t0).count();
+        check("the X button quits", ms < 1500 && ui.quitting());
+        check("the X closed the panel on the way out", !ui.settings_open());
     }
 
     // 7. "Reset all" wipes every stored value and keeps the toggles.
     {
         push_key(SDLK_s);
         ui.run(0.2);
-        check("the panel reopens after a quit", ui.settings_open());
+        check("the panel reopens", ui.settings_open());
         click_row(ui, Ui::kRowReset);
         check("reset_all clears the stored files", settings.file_count() == 0);
         check("reset_all keeps the toggles",

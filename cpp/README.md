@@ -539,7 +539,8 @@ including the details that used to differ between builds.
 | `PageUp` / `PageDown` | Window scale ×1.10 / ÷1.10 |
 | click a settings number, then digits | Type a new value: `Enter` saves it, `Tab` saves it and moves to the next row, `Backspace` deletes a digit |
 | click a settings row's `-` / `+` box | Move that row by one, clamped to its range |
-| `Esc` | Cancel a number being typed, else close the settings panel, else quit (`Esc` also quits while the help overlay is open) |
+| `Esc` | Cancel a number being typed, else close the settings panel; it no longer quits |
+| the **X** in the window's top-right corner | Quit (the same as the window manager's close button) |
 
 **Speed steps** — each `+` or `-` moves by a fixed step measured from 1.00×, not
 by a percentage of whatever the speed currently is.  `Up` and `Down` are the same
@@ -631,7 +632,9 @@ A number row is edited by clicking it: a caret appears, you type up to three
 digits, `Backspace` deletes one of them, and `Enter` or `Tab` commits the value
 clamped into its range.  Clicking
 another row, pressing `S`, or clicking outside the panel commits it first;
-`Escape` drops the edit only and leaves the panel open.  The `[-]` `[+]` boxes step
+`Escape` drops the edit only and leaves the panel open.  Nothing is quit by a key
+any more: the **X** in the top-right corner, or the window's own close button, ends
+the program.  The `[-]` `[+]` boxes step
 the same value by one and dim when it reaches an end of its range.  Changing **the
 two practice rows while a practice run is going** applies from the next repetition
 on — the one playing now is left alone.

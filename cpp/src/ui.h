@@ -151,6 +151,10 @@ public:
     };
     bool settings_open() const { return show_settings_; }
     bool help_open() const { return show_help_; }
+    // Asked to quit, and where the button that asks for it sits: the 'X' in the
+    // waveform's top-right corner, recorded by draw() and hit by the mouse.
+    bool quitting() const { return quitting_; }
+    SDL_Rect close_button() const { return close_button_; }
     SDL_Rect settings_button() const { return settings_button_; }
     SDL_Rect load_button() const { return load_button_; }
     SDL_Rect practice_button() const { return practice_button_; }
@@ -243,6 +247,9 @@ private:
 
     bool show_help_ = false;
     bool show_settings_ = false;
+    // Asked to quit by the close button in the top-right corner, which run() acts
+    // on at the end of the frame it was clicked in.
+    bool quitting_ = false;
 
     // Clickable areas, recorded by draw() and hit-tested by the event loop:
     // the rows of the settings overlay, and the [-] [+] boxes under them.
@@ -258,6 +265,7 @@ private:
     SDL_Rect settings_button_{};
     SDL_Rect load_button_{};
     SDL_Rect practice_button_{};
+    SDL_Rect close_button_{};  // the 'X' in the waveform's top-right corner
     std::vector<HitRow> hit_rows_;
     std::vector<HitStep> hit_steps_;
 

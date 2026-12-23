@@ -395,7 +395,8 @@ PageUp / PageDown          window size, mouse wheel zooms the timeline
 F1                         help list
 S                          settings panel
 W                          remember the window position and size, on / off
-Esc                        quit (it cancels a half-typed number in the settings panel first)
+X button (top-right)       quit, the same as the window's own close button
+Esc                        cancels a half-typed number in the settings panel, or closes the panel
 
 Press F1 in the window for the whole list with the current numbers.
 
