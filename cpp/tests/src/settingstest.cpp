@@ -1008,7 +1008,7 @@ static void test_key_moves(const AudioData& audio, const std::string& title) {
     check("and the panel closes on s", !ui.settings_open());
 
     // The arrows: each press moves the playhead by the whole seconds the "Skip
-    // step s" row holds, and the ends of the file stop it instead of wrapping.
+    // step (sec)" row holds, and the ends of the file stop it instead of wrapping.
     // The distance is the setting's, so changing the number changes the key.
     {
         player.seek(3.0);
@@ -1053,6 +1053,76 @@ static void test_key_moves(const AudioData& audio, const std::string& title) {
         check("an arrow commits a half-typed number",
               settings.skip_step_sec() == 12);
         check("  and still skips", player.current_logical_time() > 1.0);
+        press(SDLK_s);
+    }
+
+    // Up and Down are the '+'/'-' rungs on the arrow keys: the same three steps under
+    // the same modifiers, and the speed step is the number the panel row holds.  Every
+    // press starts from a fresh reset, so each arrow is read against the value the key
+    // it mirrors gives at that step.
+    {
+        settings.set_speed_step_pct(5);   // the one step both key names use
+        const double step = settings.speed_step_pct() / 100.0;
+        auto press_holding = [&](SDL_Keymod mod, int key) {
+            player.reset_speed_pitch();
+            SDL_SetModState(mod);
+            press(key);
+            SDL_SetModState(KMOD_NONE);
+        };
+
+        press_holding(KMOD_NONE, SDLK_EQUALS);
+        const double speed_up = player.speed();
+        check_num("+ steps speed", speed_up, 1.0 + step);
+        press_holding(KMOD_NONE, SDLK_UP);
+        check_num("  Up steps the same", player.speed(), speed_up);
+
+        press_holding(KMOD_NONE, SDLK_MINUS);
+        const double speed_down = player.speed();
+        check_num("- steps speed", speed_down, 1.0 - step);
+        press_holding(KMOD_NONE, SDLK_DOWN);
+        check_num("  Down steps the same", player.speed(), speed_down);
+
+        press_holding(KMOD_LCTRL, SDLK_EQUALS);
+        const double pitch_up = player.pitch();
+        check_num("Ctrl + steps pitch", pitch_up, kPitchStep);
+        press_holding(KMOD_LCTRL, SDLK_UP);
+        check_num("  Ctrl+Up steps the same", player.pitch(), pitch_up);
+
+        press_holding(KMOD_LCTRL, SDLK_MINUS);
+        const double pitch_down = player.pitch();
+        check_num("Ctrl - steps pitch", pitch_down, -kPitchStep);
+        press_holding(KMOD_LCTRL, SDLK_DOWN);
+        check_num("  Ctrl+Down steps the same", player.pitch(), pitch_down);
+
+        const SDL_Keymod fine = static_cast<SDL_Keymod>(KMOD_LCTRL | KMOD_LSHIFT);
+        press_holding(fine, SDLK_EQUALS);
+        const double fine_up = player.pitch();
+        check_num("Ctrl+Shift + steps fine pitch", fine_up, kCentsStep);
+        press_holding(fine, SDLK_UP);
+        check_num("  Ctrl+Shift+Up the same", player.pitch(), fine_up);
+
+        press_holding(fine, SDLK_MINUS);
+        const double fine_down = player.pitch();
+        check_num("Ctrl+Shift - steps fine pitch", fine_down, -kCentsStep);
+        press_holding(fine, SDLK_DOWN);
+        check_num("  Ctrl+Shift+Down the same", player.pitch(), fine_down);
+
+        // The arrows that are not skips: the playhead stays where it is, while a number
+        // half-typed in a row is committed by them as it is by any key but Escape.
+        player.seek(1.0);
+        ui.run(0.2);
+        press(SDLK_UP);
+        press(SDLK_DOWN);
+        check_near("Up and Down do not skip", player.current_logical_time(), 1.0, 0.05);
+
+        push_key(SDLK_s);
+        ui.run(0.2);
+        click_row(ui, Ui::kRowSkipStep);
+        type_digits("3");
+        press(SDLK_UP);
+        check("Up commits a half-typed number", settings.skip_step_sec() == 3);
+        check("  and does not skip",
+              std::fabs(player.current_logical_time() - 1.0) < 0.05);
         press(SDLK_s);
     }
 

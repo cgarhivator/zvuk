@@ -385,6 +385,7 @@ Keyboard
 Space                      play / pause
 Left / Right arrow         skip back / forward by the "skip step (sec)" setting
 + / -                      speed up / down (Ctrl for pitch, Ctrl+Shift fine)
+Up / Down arrow            the same three steps, on the arrow keys instead
 0                          speed 1.00x, pitch 0
 R                          reset: to the loop-in point if one is set, else to the start
 L                          load another file

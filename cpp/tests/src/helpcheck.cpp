@@ -22,7 +22,7 @@ static HelpColumns natural_columns() {
     HelpColumns n;
     n.key_width[0] = 198;    // "Left / Right arrow"
     n.desc_width[0] = 462;   // "Load a different file (or the Load button)"
-    n.key_width[1] = 220;    // "Ctrl + Shift + (+/-)"
+    n.key_width[1] = 264;    // "Ctrl + Shift + Up / Down"
     n.desc_width[1] = 473;   // "Remember window position and size, on / off"
     return n;
 }
@@ -46,9 +46,9 @@ int main() {
         return 1;
     }
 
-    const int rows = 19;          // the shortcuts the help overlay lists
+    const int rows = 22;          // the shortcuts the help overlay lists
     const int line_h = 21;        // one line of the 18 px font
-    const int natural_two_w = 24 + 198 + 20 + 462 + 20 + 220 + 20 + 473 + 20;  // two columns
+    const int natural_two_w = 24 + 198 + 20 + 462 + 20 + 264 + 20 + 473 + 20;  // two columns
 
     struct Case { int w, h; int min_desc; const char* what; };
     const Case cases[] = {
@@ -58,7 +58,7 @@ int main() {
         {1280, 720,  120, "the fallback window"},
         {1024, 768,  120, "a 1024x768 window"},
         {800, 600,   120, "a window dragged near its minimum"},
-        // The 600x400 minimum cannot show 19 shortcuts at their natural width in
+        // The 600x400 minimum cannot show 22 shortcuts at their natural width in
         // two columns; what it has left is what the descriptions get, and the
         // rest of a line clips.
         {600, 400,   20,  "the 600x400 minimum window"},
@@ -118,43 +118,43 @@ int main() {
         }
     }
 
-    // The default window on a real 1920x1440 screen: one column of all 19 rows,
+    // The default window on a real 1920x1440 screen: one column of all 22 rows,
     // at the full natural width, because it fits.
     {
         HelpLayout lay = help_layout_for(1440, 720, rows, natural_columns(), line_h);
         check("default window uses one column", lay.columns == 1);
         check("default window keeps natural width",
-              lay.desc_width[0] == 473 && lay.key_width[0] == 220 &&
+              lay.desc_width[0] == 473 && lay.key_width[0] == 264 &&
               lay.key_gap == 20);
         check("default window shows every row",
               rows_in(lay) == rows && 55 + (rows - 1) * lay.row_pitch + line_h <=
                                              lay.box.h);
     }
 
-    // A window too short for 19 rows takes the second column.
+    // A window too short for 22 rows takes the second column.
     {
         const int avail_w_two = 1440 - 24;
         HelpLayout lay = help_layout_for(1440, 540, rows, natural_columns(), line_h);
         check("short window uses two columns", lay.columns == 2);
-        check("short window splits the rows", rows_in(lay) == 10);
-        // The natural two-column table is 41 px wider than this window.  The gaps
+        check("short window splits the rows", rows_in(lay) == 11);
+        // The natural two-column table is 85 px wider than this window.  The gaps
         // give way first, and all the way: the key gap to its 8 px floor and the
-        // gap between the columns to its 10 px floor, which is 30 px.  The last
-        // 11 px come off the descriptions, in the proportion their own text
-        // measured, so a 462 px hint reads 458 and a 473 px one reads 470.
+        // gap between the columns to its 10 px floor, which is 34 px.  The last
+        // 51 px come off the descriptions, in the proportion their own text
+        // measured, so a 462 px hint reads 436 and a 473 px one reads 448.
         check("short window trims the gaps before the text",
               lay.box.w == avail_w_two && lay.key_gap == 8 && lay.col_gap == 10 &&
-              lay.desc_width[0] == 458 && lay.desc_width[1] == 470);
+              lay.desc_width[0] == 436 && lay.desc_width[1] == 448);
         // The width the gaps and the tails gave up is the width the two halves
         // share between them: the longer half the wider column.
         check("short window hands the width to the longer half",
               lay.desc_width[0] + lay.desc_width[1] == avail_w_two - 24 - 20 -
-                                                     198 - 220 - 2 * lay.key_gap -
+                                                     198 - 264 - 2 * lay.key_gap -
                                                      lay.col_gap &&
               lay.desc_width[1] > lay.desc_width[0]);
     }
 
-    // The smallest window cannot show all 19 shortcuts at their natural width: the
+    // The smallest window cannot show all 22 shortcuts at their natural width: the
     // gaps shrink to their floors and the descriptions then share what is left, so
     // the box is exactly as wide as the window allows and a long tail clips.
     {

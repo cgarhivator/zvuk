@@ -669,8 +669,10 @@ void Ui::pan(int mouse_x) {
         0.0, std::min(file_duration() - view_duration_, new_start));
 }
 
-// The left/right arrows: move the playhead by the whole seconds the "Skip step s"
-// row holds, in the same seconds the waveform and a click-seek are measured in.
+// The left/right arrows: move the playhead by the whole seconds the "Skip step
+// (sec)" row holds, in the same seconds the waveform and a click-seek are
+// measured in.  Up and down are not skips: they take the '+' and '-' rungs of
+// speed and pitch.
 // The seek stops at the ends of the file rather than wrapping around.  When the
 // jump lands outside the stretch of waveform on screen, the view is dragged just
 // far enough to bring the playhead back into sight with a little room to spare,
@@ -813,6 +815,10 @@ void Ui::handle_key(const SDL_Event& e) {
         case SDLK_EQUALS:
         case SDLK_PLUS:
         case SDLK_KP_PLUS:
+        case SDLK_UP:
+            // Up is '+' with the arrows: the same three rungs, plain for speed,
+            // Ctrl for pitch, Ctrl+Shift for fine pitch.  Left and right stay the
+            // playhead skip, so nothing here moves the playhead.
             if (!player_)
                 break;
             if (ctrl && shift)
@@ -824,6 +830,7 @@ void Ui::handle_key(const SDL_Event& e) {
             break;
         case SDLK_MINUS:
         case SDLK_KP_MINUS:
+        case SDLK_DOWN:
             if (!player_)
                 break;
             if (ctrl && shift)
@@ -1222,6 +1229,11 @@ void Ui::draw_help_overlay() {
         {"+ / -", "Speed +/- " + std::to_string(step_pct) + "% steps (0.25-4.00x)"},
         {"Ctrl + (+/-)", "Pitch up / down (1 semitone)"},
         {"Ctrl + Shift + (+/-)", "Fine pitch (10 cents)"},
+        // The same three rungs on the up and down arrows, which are '+', '-'
+        // rather than skips, so they follow the keys they stand for.
+        {"Up / Down arrow", "Speed +/- " + std::to_string(step_pct) + "% steps (0.25-4.00x)"},
+        {"Ctrl + Up / Down", "Pitch up / down (1 semitone)"},
+        {"Ctrl + Shift + Up / Down", "Fine pitch (10 cents)"},
         {"I / O", "Mark the loop in / out points"},
         {"K / Backspace", "Clear the loop points"},
         {"P", "Practice: +" + std::to_string(prac_step) + "% per rep, cap " +
@@ -1374,8 +1386,8 @@ void Ui::draw_settings_overlay() {
          "percent per rep", true, true, kRowPracticeStep, number_color(kRowPracticeStep)},
         {"Practice max %", number_text(kRowPracticeMax, settings_->practice_max_pct()),
          "cap for practice", true, true, kRowPracticeMax, number_color(kRowPracticeMax)},
-        {"Skip step s", number_text(kRowSkipStep, settings_->skip_step_sec()),
-         "seconds per arrow", true, true, kRowSkipStep, number_color(kRowSkipStep)},
+        {"Skip step (sec)", number_text(kRowSkipStep, settings_->skip_step_sec()),
+         "Left / Right keys", true, true, kRowSkipStep, number_color(kRowSkipStep)},
     };
     const int row_count = static_cast<int>(sizeof(rows) / sizeof(rows[0]));
 

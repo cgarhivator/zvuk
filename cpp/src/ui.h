@@ -281,11 +281,13 @@ private:
     int row_max(Row row) const;
     int row_value(Row row) const;
     void set_row_value(Row row, int value);
-    // The percent one press of '+' or '-' moves the speed, from the settings.
+    // The percent one press of '+' , '-' or the up/down arrows moves the speed,
+    // from the settings.
     double speed_step() const;
-    // The left/right arrows: move the playhead by the "Skip step s" setting, and
-    // pan the view along when the skip would take the playhead off screen.
-    // `direction` is -1 for left, +1 for right.
+    // The left/right arrows: move the playhead by the "Skip step (sec)" setting,
+    // and pan the view along when the skip would take the playhead off screen.
+    // `direction` is -1 for left, +1 for right.  Up and down are not skips: they
+    // are the '+' and '-' shortcuts for speed and pitch.
     void skip_playhead(int direction);
 
     // A short message in the waveform area: what went wrong with the last open,

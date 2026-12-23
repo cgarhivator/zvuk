@@ -518,7 +518,7 @@ including the details that used to differ between builds.
 |---|---|
 | `Space` | Play / pause |
 | `Left click` | Seek to that position |
-| `Left` / `Right` arrow | Skip back / forward by whole seconds — 1 s by default, `1`–`60` in the settings panel (**Skip step s**) |
+| `Left` / `Right` arrow | Skip back / forward by whole seconds — 1 s by default, `1`–`60` in the settings panel (**Skip step (sec)**) |
 | `L` | Load a different file (the same dialog as the **Load** button) |
 | `R` | Reset to the loop-in point if one is set, otherwise to the start |
 | `0` / `Num 0` | Reset speed to 1.00× and pitch to 0 semitones |
@@ -527,6 +527,9 @@ including the details that used to differ between builds.
 | `+` / `-` | Speed ± one step from 1.00× — 3 percentage points by default, `1`–`10` in the settings panel (clamped to 0.25×–4.00×) |
 | `Ctrl` + `+` / `-` | Pitch ±1 semitone (clamped to ±24) |
 | `Ctrl` + `Shift` + `+` / `-` | Fine pitch, ±10 cents |
+| `Up` / `Down` arrow | The same three steps on the arrow keys: `Up` is `+` and `Down` is `-`, so this pair is speed ± one step, and neither arrow moves the playhead |
+| `Ctrl` + `Up` / `Down` | Pitch ±1 semitone (clamped to ±24) |
+| `Ctrl` + `Shift` + `Up` / `Down` | Fine pitch, ±10 cents |
 | `I` / `O` | Loop-in / loop-out at the playhead (plain `O`, not `Ctrl` + `O`) |
 | `K` / `Backspace` | Clear loop points |
 | `P` | Practice mode on / off (the same as the **Practice** button) |
@@ -539,9 +542,11 @@ including the details that used to differ between builds.
 | `Esc` | Cancel a number being typed, else close the settings panel, else quit (`Esc` also quits while the help overlay is open) |
 
 **Speed steps** — each `+` or `-` moves by a fixed step measured from 1.00×, not
-by a percentage of whatever the speed currently is.  The step is the **Speed
-step %** row of the settings panel (an integer from 1 to 10, 3 by default), so
-with the default:
+by a percentage of whatever the speed currently is.  `Up` and `Down` are the same
+keys on the arrow row: `Up` is `+`, `Down` is `-`, and `Ctrl` or `Ctrl` + `Shift`
+held with them does exactly what it does with the `+` / `-` keys.  The step is the
+**Speed step %** row of the settings panel (an integer from 1 to 10, 3 by default),
+so with the default:
 
 ```
 + : 1.00  1.03  1.06  1.09 ... 3.94  3.97  4.00  4.00 ...
@@ -570,7 +575,8 @@ are, and the `+` / `-` ladders then continue from 1.00×. The implementation is
   the end of the file — but the next `Space` restarts from the loop-in point.
 
 **Arrow skips** — `Left` and `Right` move the playhead by whole seconds, the
-**Skip step s** row of the settings panel (an integer from 1 to 60, 1 by default):
+**Skip step (sec)** row of the settings panel (an integer from 1 to 60, 1 by
+default):
 with the default `Right` goes forward one second and `Left` back one, and setting
 the row to 5 makes the same presses move five seconds.  The number is read on
 every press, so the keys always follow what the panel says.  Both ends of the file
@@ -579,6 +585,8 @@ playing or paused: the skip is the same `Player::seek()` a waveform click uses, 
 it also re-seeds the overshoot trim at the new position ("A stretch overshoots, and
 what fixing that costs" above).  The view pans only when a skip lands the playhead
 outside it, which drags the view with it rather than jumping to some other place.
+`Up` and `Down` do **not** skip: they are the `+` / `-` keys, so no arrow key here
+touches the playhead.
 
 **Practice mode** — the **Practice** button (between **Load** and **Settings**) or
 `P` turns it on, for training a passage by repeating it ever so slightly faster.
@@ -614,10 +622,10 @@ pitches** button.  `W` flips the window toggle without opening the panel.
 
 | row | range | default | what it decides |
 |---|---|---|---|
-| **Speed step %** | 1–10 | 3 | how far one `+` or `-` moves the speed |
+| **Speed step %** | 1–10 | 3 | how far one `+`, `-`, `Up` or `Down` press moves the speed |
 | **Practice step %** | 1–5 | 1 | how much a practice repetition adds |
 | **Practice max %** | 50–150 | 100 | the speed a practice ramp stops at |
-| **Skip step s** | 1–60 | 1 | how many seconds `Left` / `Right` move the playhead |
+| **Skip step (sec)** | 1–60 | 1 | how many seconds `Left` / `Right` move the playhead — the only arrows that skip |
 
 A number row is edited by clicking it: a caret appears, you type up to three
 digits, `Backspace` deletes one of them, and `Enter` or `Tab` commits the value
@@ -716,7 +724,7 @@ column, and the description or hint beside it.  Nothing is stretched to fit - a
 window too small for a line clips the tail of that line instead of squeezing it, and
 the gaps between columns give way before any text loses pixels.
 
-* The help table lists its 19 shortcuts in **one column** when that column fits the
+* The help table lists its 22 shortcuts in **one column** when that column fits the
   window at its natural width, and splits into **two columns** when the window is
   too narrow or too short for it (the default 1440x720 window takes one column; the
   1440x540 window a 1920x1080 screen gets takes two).
@@ -728,7 +736,7 @@ the gaps between columns give way before any text loses pixels.
 Neither panel is ever wider than the window it is drawn in.  A help table that does
 not fit gives up its gaps first - 20 px between a key and its description and 20 px
 between two columns, never below 8 and 10 - and only then the tails of the longest
-descriptions; at the 600x400 minimum window the 19 shortcuts cannot all keep their
+descriptions; at the 600x400 minimum window the 22 shortcuts cannot all keep their
 natural width, so some tails clip there.  A window too short for the table simply
 ends the column where the box ends.  The settings panel keeps its labels and their
 values whole and lets the hint column take the loss, which is what
@@ -799,7 +807,7 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/zvuk song.wav \
 | `src/decoder.{h,cpp}` | WAV/MP3 → interleaved float frames plus a channel count; peak-normalised with headroom, more than two channels folded to stereo (dr_wav, minimp3) |
 | `src/stretcher.{h,cpp}` | Bungee Basic streaming wrapper (`Bungee::Stream<Bungee::Basic>`): one planar buffer per channel, a spill buffer for what the engine releases, and a closing pump that feeds silence until the frame count it owes is met |
 | `src/player.{h,cpp}` | feeder thread, output chunk queue, miniaudio device / pump fallback, speed-pitch-loop-seek state, the practice ramp, settings auto-save |
-| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, the speed-step and practice-step/max percentages, the arrow skip step in seconds, `last_dir`, the `remember_window` toggle and stored window geometry, reset |
+| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, the speed-step and practice-step/max percentages, the left/right arrow skip step in seconds, `last_dir`, the `remember_window` toggle and stored window geometry, reset |
 | `src/filepicker.{h,cpp}` | the system file dialog: on Linux, finds zenity or kdialog (or `$ZVUK_FILE_PICKER`), builds the command line starting at the folder of the file that was open, reads the answer back, empty for a cancel or for a machine with no picker; on Windows, one `GetOpenFileNameW` call over UTF-16, starting at the same folder and returning the choice as UTF-8 |
 | `src/waveform.{h,cpp}` | per-pixel min/max sample buckets for the visible window |
 | `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the Load button and the file it hands to the loader, the practice-mode button, the default window size and the remembered geometry, the window icon |
