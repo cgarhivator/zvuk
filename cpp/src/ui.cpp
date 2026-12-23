@@ -103,6 +103,7 @@ constexpr int kHelpPadLeft = 24, kHelpPadRight = 20;
 constexpr int kHelpHead = 55;              // the title band, above the first row
 constexpr int kHelpTail = 20;              // air below the last row
 constexpr int kHelpRowAir = 7;             // air between two rows
+constexpr int kHelpRowAirFloor = 4;        // a short window tightens it no further
 constexpr int kHelpKeyGap = 20, kHelpColGap = 20;
 constexpr int kHelpKeyGapFloor = 8;        // gaps give way before text does
 constexpr int kHelpColGapFloor = 10;
@@ -272,13 +273,32 @@ SDL_Rect modal_box_for(int window_w, int window_h, int natural_w, int natural_h)
 // all the rows fit in it, two columns when they do not, and how much room each
 // column has for its description.  `natural` holds what the key and description
 // columns measure in each half of the table, line_height is the height of a line
-// of text.  Split out of Ui::draw_help_overlay() so "the table fits the window"
-// can be checked without a display in front of it.
+// of text.  Height gives way the way width does - the air between the rows
+// tightens to its floor before the table splits, and only a window too short for
+// the squeezed columns leaves a row out - so the box is never drawn past the edge
+// of the window.  Split out of Ui::draw_help_overlay() so "the table fits the
+// window" can be checked without a display in front of it.
 HelpLayout help_layout_for(int window_w, int window_h, int rows,
                            const HelpColumns& natural, int line_height) {
     const int avail_w = std::max(1, window_w - kModalMarginX);
     const int avail_h = std::max(1, window_h - kModalMarginY);
-    const int row_pitch = line_height + kHelpRowAir;
+
+    // A column of `n` lines is the title band, n lines of text with the air between
+    // them, and the air under the last row.  The air is what gives way first: rows
+    // squeeze together before the table splits into a second column, because a
+    // window a few pixels short of the table shows every row just as well at 4 px
+    // of air as it does at 7.  Never below kHelpRowAirFloor, which is still room to
+    // read a line.
+    auto pitch_for = [&](int n) {
+        if (n <= 1)
+            return line_height + kHelpRowAir;
+        const int room = std::max(0, avail_h - kHelpHead - kHelpTail - line_height);
+        return std::min(line_height + kHelpRowAir,
+                        std::max(line_height + kHelpRowAirFloor, room / (n - 1)));
+    };
+    auto height_for = [&](int n) {
+        return kHelpHead + (n - 1) * pitch_for(n) + line_height + kHelpTail;
+    };
 
     HelpLayout out{};
     out.rows_in_column = rows;
@@ -286,15 +306,16 @@ HelpLayout help_layout_for(int window_w, int window_h, int rows,
     out.pad_left = kHelpPadLeft;
     out.key_gap = kHelpKeyGap;
     out.col_gap = 0;
-    out.row_pitch = row_pitch;
+    out.row_pitch = pitch_for(rows);
     out.key_width[0] = std::max(natural.key_width[0], natural.key_width[1]);
     out.key_width[1] = 0;
     out.desc_width[0] = std::max(natural.desc_width[0], natural.desc_width[1]);
     out.desc_width[1] = 0;
-    out.box.h = kHelpHead + (rows - 1) * row_pitch + line_height + kHelpTail;
+    out.box.h = height_for(rows);
 
     // Two columns trade height for width: half the rows stacked, both halves
-    // side by side.  It wins when the single column cannot keep its width.
+    // side by side.  It wins when the single column cannot keep its width, or
+    // cannot keep its rows on the screen even with the air squeezed to its floor.
     int fixed = kHelpPadLeft + kHelpPadRight + out.col_gap;
     for (int c = 0; c < out.columns; ++c)
         fixed += out.key_width[c] + out.key_gap;
@@ -307,11 +328,17 @@ HelpLayout help_layout_for(int window_w, int window_h, int rows,
         out.key_width[1] = natural.key_width[1];
         out.desc_width[0] = natural.desc_width[0];
         out.desc_width[1] = natural.desc_width[1];
-        out.box.h = kHelpHead + (out.rows_in_column - 1) * row_pitch + line_height + kHelpTail;
+        out.row_pitch = pitch_for(out.rows_in_column);
+        out.box.h = height_for(out.rows_in_column);
         fixed = kHelpPadLeft + kHelpPadRight + out.col_gap;
         for (int c = 0; c < out.columns; ++c)
             fixed += out.key_width[c] + out.key_gap;
     }
+
+    // A window too short even for the squeezed columns keeps the box it can draw:
+    // the box never grows past the window, and the rows that fall below its bottom
+    // edge are the ones left out.
+    out.box.h = std::min(out.box.h, avail_h);
 
     // Width: the columns keep the gaps they want first.  Only when the window is
     // still too narrow for the whole table do the gaps give way, and only after
@@ -493,8 +520,12 @@ int Ui::row_min(Row row) const {
             return Settings::kMinPracticeMaxPct;
         case kRowSkipStep:
             return Settings::kMinSkipStepSec;
+        case kRowMetroBpm:
+            return kMinMetroBpm;
+        case kRowMetroBeats:
+            return kMinMetroBeats;
         default:
-            return 0;
+            return 0;  // the tools panel's buttons: numbers only by courtesy
     }
 }
 
@@ -508,6 +539,10 @@ int Ui::row_max(Row row) const {
             return Settings::kMaxPracticeMaxPct;
         case kRowSkipStep:
             return Settings::kMaxSkipStepSec;
+        case kRowMetroBpm:
+            return kMaxMetroBpm;
+        case kRowMetroBeats:
+            return kMaxMetroBeats;
         default:
             return 1;
     }
@@ -523,11 +558,18 @@ int Ui::row_value(Row row) const {
             return settings_->practice_max_pct();
         case kRowSkipStep:
             return settings_->skip_step_sec();
+        case kRowMetroBpm:
+            return settings_->metro_bpm();
+        case kRowMetroBeats:
+            return settings_->metro_beats();
         default:
             return 0;
     }
 }
 
+// Recording a row's new number.  The metronome's are the two rows a running
+// metronome is built from, so while it is sounding a new one is not merely
+// remembered: it is the click's tempo from the next beat on.
 void Ui::set_row_value(Row row, int value) {
     switch (row) {
         case kRowSpeedStep:
@@ -543,6 +585,16 @@ void Ui::set_row_value(Row row, int value) {
             break;
         case kRowSkipStep:
             settings_->set_skip_step_sec(value);
+            break;
+        case kRowMetroBpm:
+            settings_->set_metro_bpm(value);
+            if (metronome_ && metronome_->running())
+                metronome_->set_bpm(settings_->metro_bpm());
+            break;
+        case kRowMetroBeats:
+            settings_->set_metro_beats(value);
+            if (metronome_ && metronome_->running())
+                metronome_->set_beats(settings_->metro_beats());
             break;
         default:
             break;
@@ -599,6 +651,10 @@ void Ui::set_window_icon() {
 }
 
 Ui::~Ui() {
+    // The click belongs to this window: it stops here rather than outliving the
+    // panel that runs it, whatever ended the window - the 'X', a quit key or a
+    // closed loop.  The file keeps no card across a closed window either.
+    stop_metronome(/*resume_output=*/false);
     for (auto& kv : cache_regular_)
         SDL_DestroyTexture(kv.second);
     for (auto& kv : cache_bold_)
@@ -750,7 +806,16 @@ void Ui::handle_key(const SDL_Event& e) {
             // stays where it is and only what is underneath it changes.  A number
             // being typed is what Tab does here instead, which is why the typing path
             // above answers Tab before this case is ever reached.
+            if (show_tools_)
+                stop_metronome();  // the click does not follow the panel out of sight
             show_tools_ = !show_tools_;
+            // The bands recorded for the mouse belong to whatever drew them last, and
+            // only the base just swapped: an open overlay keeps its own.
+            if (!show_settings_) {
+                hit_rows_.clear();
+                hit_steps_.clear();
+                hit_sliders_.clear();
+            }
             break;
         case SDLK_PAGEUP:
             scale_window(1.10);
@@ -783,7 +848,12 @@ void Ui::handle_key(const SDL_Event& e) {
             toggle_remember_window();
             break;
         case SDLK_SPACE:
-            if (player_)
+            // The same key for whichever of the two is sounding: the click stops and
+            // stays on screen - the panel it is running in is not put away by it -
+            // otherwise Space is the file's play/pause as ever.
+            if (metronome_running())
+                stop_metronome();
+            else if (player_)
                 player_->toggle_play();
             break;
         case SDLK_i:
@@ -862,8 +932,11 @@ void Ui::draw() {
     SDL_SetRenderDrawColor(renderer_, 18, 18, 22, 255);
     SDL_RenderClear(renderer_);
 
-    // 1-3. The waveform, its loops and the playhead, or an empty-state note.
-    if (player_) {
+    // 1-3. The waveform, its loops and the playhead; or the tools that take the
+    // waveform's place; or an empty-state note where there is nothing to show.
+    if (show_tools_) {
+        draw_tools_panel();
+    } else if (player_) {
         draw_waveform();
     } else {
         SDL_Texture* title = text(font_bold_, "No file loaded", rgb(120, 180, 255));
@@ -1168,6 +1241,423 @@ void Ui::draw_waveform() {
     }
 }
 
+// The tools panel: what the band shows in place of the waveform.  Its top area is the
+// metronome - the two numbers it runs at, a bar under each one that a click or a drag
+// moves, and the buttons that tap a tempo or start it.  It is built from the same
+// parts as the settings overlay (a bordered box, one row per value, the clickable bands
+// recorded for the mouse) but it is not an overlay: nothing behind it is dimmed, and it
+// has no file to talk about, so it draws the same with none loaded.
+void Ui::draw_tools_panel() {
+    const int wf_height = waveform_height();
+
+    hit_rows_.clear();
+    hit_steps_.clear();
+    hit_sliders_.clear();
+
+    auto measure = [&](SDL_Texture* tex, int& w, int& h) {
+        w = h = 0;
+        if (tex)
+            SDL_QueryTexture(tex, nullptr, nullptr, &w, &h);
+    };
+    // A number being typed in shows the digits so far with a caret under them, exactly
+    // as the settings rows do.
+    auto number_text = [&](Row r, int value) {
+        if (edit_row_ == r)
+            return edit_text_ + "_";
+        return std::to_string(value);
+    };
+    auto number_color = [&](Row r) {
+        return edit_row_ == r ? rgb(255, 255, 255) : rgb(215, 225, 240);
+    };
+
+    const bool running = metronome_ && metronome_->running();
+    const bool has_metro = metronome_ != nullptr;
+
+    struct Number {
+        Row row;
+        const char* label;
+        const char* hint;
+        int value;
+    };
+    const Number numbers[2] = {
+        {kRowMetroBpm, "BPM", "30 to 250", row_value(kRowMetroBpm)},
+        {kRowMetroBeats, "Beats in a bar", "1 to 13", row_value(kRowMetroBeats)},
+    };
+
+    SDL_Texture* title = text(font_bold_, "--- TOOLS ---", rgb(255, 255, 255));
+    int title_w = 0, title_h = 0;
+    measure(title, title_w, title_h);
+
+    SDL_Texture* group = text(font_bold_, "Metronome", rgb(90, 180, 255));
+    int group_w = 0, group_h = 0;
+    measure(group, group_w, group_h);
+
+    // 'Tap tempo' beside the tempo's bar, START (STOP while it is running) under both
+    // bars.  With no metronome to run - no sound card, as in a test - the buttons are
+    // dimmed rather than looking inert.
+    SDL_Texture* tap = text(font_bold_, "Tap tempo",
+                            has_metro ? rgb(120, 180, 255) : rgb(70, 90, 130));
+    int tap_w = 0, tap_h = 0;
+    measure(tap, tap_w, tap_h);
+    SDL_Texture* run = text(font_bold_, running ? "STOP" : "START",
+                            has_metro ? (running ? rgb(255, 120, 120) : rgb(120, 220, 140))
+                                       : rgb(70, 90, 130));
+    int run_w = 0, run_h = 0;
+    measure(run, run_w, run_h);
+
+    const char* footer_text = running ? "Space stops it, Tab goes back to the waveform"
+                                      : "Type a number or drag a bar, START to run";
+    SDL_Texture* footer = text(font_, footer_text, rgb(120, 180, 255));
+    int footer_w = 0, footer_h = 0;
+    measure(footer, footer_w, footer_h);
+
+    // The panel's rhythm, and the width each column needs.  The bars take whatever the
+    // panel has left over, so the panel is as tall as its own texts ask for.
+    const int pad_x = 14;
+    const int title_y = 14;
+    const int group_gap = 12;
+    const int block_gap = 14;  // one number's bar to the next number's label
+    const int bar_gap = 8;     // a number to the bar under it
+    const int bar_h = 16;
+    const int button_pad_x = 12, button_pad_y = 6;
+    const int run_gap = 20;
+    const int footer_gap = 12;
+    const int step_gap = 18;
+
+    int label_w = 0, value_w = 0, hint_w = 0, line_h = 0;
+    for (const Number& n : numbers) {
+        int w, h;
+        measure(text(font_bold_, n.label, rgb(90, 180, 255)), w, h);
+        label_w = std::max(label_w, w);
+        measure(text(font_bold_, number_text(n.row, n.value).c_str(), number_color(n.row)), w, h);
+        value_w = std::max(value_w, w);
+        measure(text(font_, n.hint, rgb(150, 150, 150)), w, h);
+        hint_w = std::max(hint_w, w);
+        line_h = std::max(line_h, h);
+    }
+    if (line_h <= 0)
+        line_h = 21;
+    int step_w = 0, step_h = 0;
+    for (const char* glyph : {"[-]", "[+]"}) {
+        int w, h;
+        measure(text(font_bold_, glyph, rgb(120, 180, 255)), w, h);
+        step_w = std::max(step_w, w);
+        step_h = std::max(step_h, h);
+    }
+    const int controls_w = 2 * step_w + step_gap;
+
+    const int tap_band_h = std::max(bar_h, tap_h + 2 * button_pad_y);
+    const int run_band_h = run_h + 2 * button_pad_y;
+    const int natural_h = title_y + title_h + group_gap + group_h + block_gap +
+                          2 * (line_h + bar_gap + tap_band_h + block_gap) + run_gap + run_band_h +
+                          footer_gap + footer_h + title_y;
+
+    int box_w = width_ / 3;  // the middle third the panel was asked for
+    if (box_w < 380)
+        box_w = 380;  // ...never so narrow that a row's own texts overlap
+    if (box_w > width_ - 20)
+        box_w = std::max(160, width_ - 20);  // ...never wider than the window allows
+    const int box_h = std::min(natural_h, std::max(140, wf_height - 12));
+    const int box_x = (width_ - box_w) / 2;
+    const int box_y = std::max(6, (wf_height - box_h) / 2);
+
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(renderer_, 24, 26, 32, 255);
+    SDL_Rect box{box_x, box_y, box_w, box_h};
+    SDL_RenderFillRect(renderer_, &box);
+    SDL_SetRenderDrawColor(renderer_, 70, 130, 240, 255);
+    SDL_Rect borders[4] = {
+        {box_x, box_y, box_w, 2},
+        {box_x, box_y + box_h - 2, box_w, 2},
+        {box_x, box_y, 2, box_h},
+        {box_x + box_w - 2, box_y, 2, box_h},
+    };
+    for (const SDL_Rect& r : borders)
+        SDL_RenderFillRect(renderer_, &r);
+
+    if (title && title_h > 0) {
+        const int room = std::min(title_w, box_w - 2 * pad_x);
+        if (room > 0) {
+            SDL_Rect src{0, 0, room, title_h};
+            SDL_Rect dst{box_x + (box_w - room) / 2, box_y + title_y, room, title_h};
+            SDL_RenderCopy(renderer_, title, &src, &dst);  // clipped, never scaled
+        }
+    }
+
+    const int content_x = box_x + pad_x;
+    const int content_w = box_w - 2 * pad_x;
+    const int controls_x = content_x + content_w - controls_w;
+    const int value_x = content_x + label_w + 12;
+    const int hint_x = controls_x - 10 - hint_w;
+    const int hint_room = std::max(0, hint_x - (value_x + value_w + 10));
+
+    int y = box_y + title_y + title_h + group_gap;
+    if (group && group_h > 0) {
+        SDL_Rect dst{content_x, y, group_w, group_h};
+        SDL_RenderCopy(renderer_, group, nullptr, &dst);
+    }
+    y += group_h + block_gap;
+
+    for (const Number& n : numbers) {
+        const bool is_bpm = n.row == kRowMetroBpm;
+        const int min = row_min(n.row), max = row_max(n.row);
+
+        SDL_Texture* label = text(font_bold_, n.label, rgb(90, 180, 255));
+        SDL_Texture* value = text(font_bold_, number_text(n.row, n.value).c_str(),
+                                  number_color(n.row));
+        SDL_Texture* hint = text(font_, n.hint, rgb(150, 150, 150));
+        int w = 0, h = line_h;
+        if (label) {
+            measure(label, w, h);
+            SDL_Rect dst{content_x, y, w, h};
+            SDL_RenderCopy(renderer_, label, nullptr, &dst);
+        }
+        if (value) {
+            measure(value, w, h);
+            SDL_Rect dst{value_x, y, w, h};
+            SDL_RenderCopy(renderer_, value, nullptr, &dst);
+        }
+        if (hint && hint_room > 0) {
+            measure(hint, w, h);
+            const int room = std::min(w, hint_room);
+            SDL_Rect src{0, 0, room, h};
+            SDL_Rect dst{hint_x, y, room, h};
+            SDL_RenderCopy(renderer_, hint, &src, &dst);  // clipped, never scaled
+        }
+
+        // [-] and [+], the same boxes and the same dimming at the end of a range as the
+        // settings rows use.  The clickable band stops short of them: pressing a stepper
+        // is not also a click on the number, and a click on the number types it in.
+        const SDL_Color live = rgb(120, 180, 255), dim = rgb(60, 80, 110);
+        struct Glyph {
+            const char* glyph;
+            SDL_Color color;
+            bool minus;
+        };
+        const Glyph glyphs[2] = {
+            {"[-]", n.value > min ? live : dim, true},
+            {"[+]", n.value < max ? live : dim, false},
+        };
+        int sx = controls_x;
+        for (const Glyph& g : glyphs) {
+            SDL_Rect cell{sx, y - 4, step_w, line_h + 8};
+            SDL_SetRenderDrawColor(renderer_, 50, 65, 95, 255);
+            SDL_RenderDrawRect(renderer_, &cell);
+            SDL_Texture* glyph = text(font_bold_, g.glyph, g.color);
+            if (glyph) {
+                int gw = 0, gh = 0;
+                measure(glyph, gw, gh);
+                SDL_Rect dst{sx + (step_w - gw) / 2, y, std::max(1, gw), gh};
+                SDL_RenderCopy(renderer_, glyph, nullptr, &dst);
+            }
+            hit_steps_.push_back({cell, n.row, g.minus ? -1 : 1});
+            sx += step_w + step_gap;
+        }
+        const int band_x = content_x - 6;
+        hit_rows_.push_back({{band_x, y - 5, std::max(1, controls_x - 6 - band_x), line_h + 10},
+                             n.row});
+        y += line_h;
+
+        // The bar: the filled part reaches the value's own place on it, so the bar says
+        // what the number says.  'Tap tempo' sits to the right of the tempo's bar.
+        const int button_w = is_bpm && tap_w > 0 ? tap_w + 2 * button_pad_x : 0;
+        const int track_w = std::max(40, content_w - (button_w > 0 ? button_w + 12 : 0));
+        SDL_Rect track{content_x, y + bar_gap, track_w, bar_h};
+        SDL_SetRenderDrawColor(renderer_, 38, 42, 52, 255);
+        SDL_RenderFillRect(renderer_, &track);
+        const int fill_w = static_cast<int>((n.value - min) / double(std::max(1, max - min)) *
+                                                (track_w - 1) +
+                                            0.5);
+        const SDL_Rect fill{track.x, track.y, std::max(0, fill_w), track.h};
+        if (fill.w > 0) {
+            SDL_SetRenderDrawColor(renderer_, 70, 130, 240, 255);
+            SDL_RenderFillRect(renderer_, &fill);
+        }
+        SDL_SetRenderDrawColor(renderer_, 215, 225, 240, 255);
+        const int knob_x = track.x + std::min(track.w - 3, std::max(0, fill_w - 1));
+        SDL_Rect knob{knob_x, track.y - 2, 3, track.h + 4};
+        SDL_RenderFillRect(renderer_, &knob);
+        SDL_SetRenderDrawColor(renderer_, 90, 100, 120, 255);
+        SDL_RenderDrawRect(renderer_, &track);
+        hit_sliders_.push_back({track, fill, n.row, min, max});
+
+        if (button_w > 0) {
+            const SDL_Color btn_fill = has_metro ? rgb(34, 42, 60) : rgb(28, 30, 36);
+            const SDL_Color btn_edge = has_metro ? rgb(90, 130, 200) : rgb(60, 66, 80);
+            SDL_Rect btn{content_x + track_w + 12, y + bar_gap, button_w, tap_band_h};
+            SDL_SetRenderDrawColor(renderer_, btn_fill.r, btn_fill.g, btn_fill.b, 255);
+            SDL_RenderFillRect(renderer_, &btn);
+            SDL_SetRenderDrawColor(renderer_, btn_edge.r, btn_edge.g, btn_edge.b, 255);
+            SDL_Rect border[4] = {
+                {btn.x, btn.y, btn.w, 1},
+                {btn.x, btn.y + btn.h - 1, btn.w, 1},
+                {btn.x, btn.y, 1, btn.h},
+                {btn.x + btn.w - 1, btn.y, 1, btn.h},
+            };
+            for (const SDL_Rect& r : border)
+                SDL_RenderFillRect(renderer_, &r);
+            if (tap) {
+                const int room = std::min(tap_w, btn.w - 2);
+                SDL_Rect src{0, 0, std::max(1, room), tap_h};
+                SDL_Rect dst{btn.x + (btn.w - room) / 2, btn.y + button_pad_y,
+                             std::max(1, room), tap_h};
+                SDL_RenderCopy(renderer_, tap, &src, &dst);
+            }
+            hit_rows_.push_back({btn, kRowMetroTap});
+        }
+        y += tap_band_h + bar_gap + block_gap;
+    }
+
+    // START / STOP, centred under the bars.
+    if (run_w > 0) {
+        const int btn_w = std::min(run_w + 2 * button_pad_x, content_w);
+        SDL_Rect btn{box_x + (box_w - btn_w) / 2, y - block_gap + run_gap, btn_w, run_band_h};
+        const SDL_Color btn_fill = running ? rgb(90, 40, 40) : rgb(34, 60, 46);
+        const SDL_Color btn_edge = running ? rgb(200, 90, 90) : rgb(90, 200, 150);
+        if (!has_metro) {
+            const SDL_Color dull = rgb(40, 42, 48);
+            SDL_SetRenderDrawColor(renderer_, dull.r, dull.g, dull.b, 255);
+        }
+        else
+            SDL_SetRenderDrawColor(renderer_, btn_fill.r, btn_fill.g, btn_fill.b, 255);
+        SDL_RenderFillRect(renderer_, &btn);
+        if (has_metro)
+            SDL_SetRenderDrawColor(renderer_, btn_edge.r, btn_edge.g, btn_edge.b, 255);
+        else {
+            const SDL_Color dull = rgb(70, 74, 84);
+            SDL_SetRenderDrawColor(renderer_, dull.r, dull.g, dull.b, 255);
+        }
+        SDL_Rect border[4] = {
+            {btn.x, btn.y, btn.w, 1},
+            {btn.x, btn.y + btn.h - 1, btn.w, 1},
+            {btn.x, btn.y, 1, btn.h},
+            {btn.x + btn.w - 1, btn.y, 1, btn.h},
+        };
+        for (const SDL_Rect& r : border)
+            SDL_RenderFillRect(renderer_, &r);
+        if (run) {
+            const int room = std::min(run_w, btn.w - 2);
+            SDL_Rect src{0, 0, std::max(1, room), run_h};
+            SDL_Rect dst{btn.x + (btn_w - room) / 2, btn.y + button_pad_y, std::max(1, room),
+                         run_h};
+            SDL_RenderCopy(renderer_, run, &src, &dst);
+        }
+        hit_rows_.push_back({btn, kRowMetroRun});
+    }
+
+    if (footer && footer_h > 0) {
+        const int room = std::min(footer_w, box_w - 2 * pad_x);
+        if (room > 0) {
+            SDL_Rect src{0, 0, room, footer_h};
+            SDL_Rect dst{box_x + (box_w - room) / 2, box_y + box_h - footer_h - footer_gap,
+                         room, footer_h};
+            SDL_RenderCopy(renderer_, footer, &src, &dst);  // clipped, never scaled
+        }
+    }
+}
+
+// Starting and stopping the click.  What has to be arranged is the sound card, not
+// the click: a file gives up its output and keeps its place, so the metronome is the
+// only thing sounding while it runs, and it is left paused rather than resumed when
+// the click stops.  With no file there is nothing to hand over, which is exactly why
+// the metronome has an output of its own and runs with nothing loaded.
+void Ui::start_metronome() {
+    if (!metronome_ || metronome_->running())
+        return;
+    metronome_->set_bpm(settings_->metro_bpm());
+    metronome_->set_beats(settings_->metro_beats());
+    if (player_) {
+        player_->pause();
+        player_->pause_output();
+    }
+    metronome_->start();
+}
+
+// Stopping is what several unrelated moments leave behind - the panel put away, a
+// file opened, the window closed - so it answers for the case where nothing was
+// running, and giving the card back to a file that never lent it out is harmless.
+void Ui::stop_metronome(bool resume_output) {
+    if (metronome_ && metronome_->running())
+        metronome_->stop();
+    if (player_ && resume_output)
+        player_->resume_output();
+}
+
+void Ui::toggle_metronome() {
+    if (metronome_running())
+        stop_metronome();
+    else
+        start_metronome();
+}
+
+// 'Tap tempo': the tempo a hand is keeping is the gap between its taps, so each tap
+// is measured against the one before it.  A tap that comes after a long pause starts
+// the row of taps again - it is somebody beginning a new tempo, not a very slow one -
+// and a gap much longer than the rest of them is a hesitation rather than a beat, so
+// it is left out of the average.  One tap holds no gap, so nothing moves until there
+// are two.
+void Ui::register_tap() {
+    const auto now = std::chrono::steady_clock::now();
+    const double kForgetAfter = 2.5;  // seconds of silence that end the tapped row
+    const size_t kKeepTaps = 6;       // enough to average, few enough to stay lively
+
+    if (!taps_.empty() && std::chrono::duration<double>(now - taps_.back()).count() > kForgetAfter)
+        taps_.clear();
+    taps_.push_back(now);
+    if (taps_.size() > kKeepTaps)
+        taps_.erase(taps_.begin(), taps_.begin() + (taps_.size() - kKeepTaps));
+    if (taps_.size() < 2)
+        return;
+
+    std::vector<double> gaps;
+    for (size_t i = 1; i < taps_.size(); ++i)
+        gaps.push_back(std::chrono::duration<double>(taps_[i] - taps_[i - 1]).count());
+    auto mean_of = [](const std::vector<double>& v) {
+        double total = 0.0;
+        for (double g : v)
+            total += g;
+        return total / double(v.size());
+    };
+    // The middle of the row, rather than its average, is what one odd tap cannot
+    // move: measure against it and a hesitation - a hand losing a beat, a tap too
+    // soon after the last one - drops out instead of dragging the tempo with it.
+    std::vector<double> sorted = gaps;
+    std::sort(sorted.begin(), sorted.end());
+    const double middle = sorted[sorted.size() / 2];
+    std::vector<double> kept;
+    for (double g : gaps)
+        if (g >= middle * 0.5 && g <= middle * 2.0)
+            kept.push_back(g);
+    if (kept.empty())
+        kept = gaps;
+
+    const double seconds = mean_of(kept);
+    if (seconds <= 0.0)
+        return;
+    // The clamp belongs to the number, not to here: a hand tapping faster than 250
+    // BPM, or slower than 30, gets the nearest end of the range.
+    set_row_value(kRowMetroBpm, static_cast<int>(60.0 / seconds + 0.5));
+}
+
+// A slider being held: the track's own x and width are remembered, because a motion
+// event carries only a position and has to be turned back into a number on the range
+// the track was drawn with.
+void Ui::begin_drag(const HitSlider& slider) {
+    drag_row_ = slider.row;
+    drag_min_ = slider.min;
+    drag_max_ = slider.max;
+    drag_track_x_ = slider.track.x;
+    drag_track_w_ = slider.track.w;
+}
+
+void Ui::drag_to(int x) {
+    if (drag_row_ < 0 || drag_track_w_ <= 1)
+        return;
+    const int span = std::max(1, drag_max_ - drag_min_);
+    const double frac = double(x - drag_track_x_) / double(drag_track_w_ - 1);
+    set_row_value(static_cast<Row>(drag_row_), drag_min_ + static_cast<int>(frac * span + 0.5));
+}
+
 // Ask the desktop for a file.  The dialog blocks, so it runs on a worker thread
 // and the window keeps redrawing and answering keys meanwhile.  The answer comes
 // back through the shared request, not through Ui: the window can be closed while
@@ -1216,6 +1706,10 @@ bool Ui::open_file(const std::string& path, std::string& error) {
         request_open_file();
         return true;  // nothing has gone wrong, nothing has happened yet
     }
+    // The file is about to take the sound card, so the click is put away before the
+    // loader opens a device of its own: the two are never sounding at the same time,
+    // and never holding an output at the same time either.
+    stop_metronome(/*resume_output=*/false);
     if (!loader_) {
         error = "no loader installed";
         return false;
@@ -1279,6 +1773,7 @@ void Ui::draw_help_overlay() {
         {"K / Backspace", "Clear the loop points"},
         {"P", "Practice: +" + std::to_string(prac_step) + "% per rep, cap " +
                std::to_string(prac_max) + "%"},
+        {"Tab", "Show / hide the tools (the metronome)"},
         {"F1", "Toggle this help menu"},
         {"S / Esc", "Open / close the settings panel"},
         {"W", "Remember window position and size, on / off"},
@@ -1725,7 +2220,50 @@ void Ui::handle_left_click(int x, int y) {
         show_settings_ = true;
         hit_rows_.clear();
         hit_steps_.clear();
+        hit_sliders_.clear();
         return;
+    }
+    // The tools panel, while it is what the band is showing.  Its parts are read in
+    // the order they nest: a stepper box sits beside a number, a number's band and
+    // the buttons stop short of the slider tracks under them.  A click on a track is
+    // the value jumping to where it was clicked, and the track is then held: the
+    // value follows the mouse until the button is released.
+    if (show_tools_) {
+        for (const HitStep& step : hit_steps_) {
+            if (!is_tools_row(step.row) || !point_in(step.rect, x, y))
+                continue;
+            commit_edit();
+            step_number(step.row, step.delta);
+            return;
+        }
+        for (const HitSlider& slider : hit_sliders_) {
+            if (!point_in(slider.track, x, y))
+                continue;
+            commit_edit();
+            begin_drag(slider);
+            drag_to(x);
+            return;
+        }
+        for (const HitRow& hit : hit_rows_) {
+            if (!is_tools_row(hit.row) || !point_in(hit.rect, x, y))
+                continue;
+            switch (hit.row) {
+                case kRowMetroBpm:
+                case kRowMetroBeats:
+                    begin_edit(hit.row);  // click the number, then type it in
+                    return;               // the edit just started must not be committed
+                case kRowMetroTap:
+                    commit_edit();
+                    register_tap();
+                    return;
+                case kRowMetroRun:
+                    commit_edit();
+                    toggle_metronome();
+                    return;
+                default:
+                    return;  // a settings row should not be reachable down here
+            }
+        }
     }
     // Before the waveform seek: the practice button sits in the panel too, but a
     // click under it should not seek.
@@ -1822,6 +2360,8 @@ int Ui::run(double exit_after_seconds, const std::string& dump_path, bool show_h
                 case SDL_MOUSEBUTTONUP:
                     if (e.button.button == SDL_BUTTON_MIDDLE)
                         panning_ = false;
+                    else if (e.button.button == SDL_BUTTON_LEFT)
+                        drag_row_ = -1;  // a slider is only moved while it is held
                     break;
 
                 case SDL_MOUSEWHEEL: {
@@ -1839,6 +2379,8 @@ int Ui::run(double exit_after_seconds, const std::string& dump_path, bool show_h
                 case SDL_MOUSEMOTION:
                     if (panning_)
                         pan(e.motion.x);
+                    else if (drag_row_ >= 0)
+                        drag_to(e.motion.x);
                     break;
 
                 case SDL_KEYDOWN:

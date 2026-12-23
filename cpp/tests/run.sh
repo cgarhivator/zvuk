@@ -110,6 +110,7 @@ link bypasstest "$CORE" "" t_bypass
 link stereotest "$CORE" "" t_stereo
 link metronometest "$O/metronome.cpp.o $O/vendor_impl.cpp.o" "" t_metro
 link outputtest "$CORE" "" t_output
+link toolstest "$CORE $UIO" "$SDL" t_tools
 
 echo "--- harnesses ($(ls -1 data | tr '\n' ' '))"
 run speedladder t_speed test.wav 3
@@ -131,6 +132,12 @@ run helpcheck t_help test.wav 1
 # timeout is what reports it - so it runs three times like the other Player
 # harnesses.
 run outputtest t_output test.wav 3
+
+# The tools panel is checked through the window itself: pushed keys and clicks on the
+# dummy video driver, a Metronome built with no_audio and a Player built with no_audio,
+# so the click and the handover of the card are bars of state rather than sound.  Its
+# log is printed: the bars in it are what the panel offers.
+report toolstest t_tools test.wav
 
 # The unity-bypass harness walks whole files and pins four seams, so it needs the
 # 60 s fixture rather than the 12 s one the others use.

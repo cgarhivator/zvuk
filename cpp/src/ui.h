@@ -14,6 +14,7 @@
 #include <SDL.h>
 #include <SDL_ttf.h>
 
+#include "metronome.h"
 #include "player.h"
 #include "settings.h"
 #include "waveform.h"
@@ -148,6 +149,13 @@ public:
         kRowPracticeMax,
         kRowSkipStep,
         kRowReset,
+        // The tools panel's own rows, which the settings rows above them have
+        // nothing to do with: the two numbers the metronome runs at, the tap tempo
+        // button, and the button that starts or stops it.
+        kRowMetroBpm,
+        kRowMetroBeats,
+        kRowMetroTap,
+        kRowMetroRun,
     };
     bool settings_open() const { return show_settings_; }
     bool help_open() const { return show_help_; }
@@ -155,6 +163,14 @@ public:
     // is the tools panel that takes its place (Tab).  The help and settings overlays
     // are not part of this: they sit on top of whichever base is showing.
     bool tools_open() const { return show_tools_; }
+    // The metronome the tools panel runs.  It belongs to the window rather than to
+    // the file, so the caller owns it and hands it in, exactly as the Player is
+    // handed in: without one the panel still draws its numbers, but starting it
+    // does nothing.  Whether it is sounding now is its own state, not the file's.
+    void set_metronome(Metronome* metronome) { metronome_ = metronome; }
+    bool metronome_running() const { return metronome_ && metronome_->running(); }
+    int metro_bpm() const { return settings_->metro_bpm(); }
+    int metro_beats() const { return settings_->metro_beats(); }
     // Asked to quit, and where the button that asks for it sits: the 'X' in the
     // waveform's top-right corner, recorded by draw() and hit by the mouse.
     bool quitting() const { return quitting_; }
@@ -172,12 +188,6 @@ public:
     // The window as it ended up: width and height in the coordinates draw()
     // uses.  The tests use it to check the opening size.
     SDL_Rect window_geometry() const { return SDL_Rect{0, 0, width_, height_}; }
-    std::vector<SDL_Rect> settings_rows() const {
-        std::vector<SDL_Rect> out;
-        for (const HitRow& hit : hit_rows_)
-            out.push_back(hit.rect);
-        return out;
-    }
     // The [-] [+] boxes of the numeric settings rows, in draw order: each one
     // belongs to `row` and moves it by `delta`.
     struct Stepper {
@@ -188,12 +198,67 @@ public:
     std::vector<Stepper> steppers() const {
         std::vector<Stepper> out;
         for (const HitStep& hit : hit_steps_)
-            out.push_back({hit.rect, hit.row, hit.delta});
+            if (!is_tools_row(hit.row))
+                out.push_back({hit.rect, hit.row, hit.delta});
+        return out;
+    }
+    std::vector<SDL_Rect> settings_rows() const {
+        std::vector<SDL_Rect> out;
+        for (const HitRow& hit : hit_rows_)
+            if (!is_tools_row(hit.row))
+                out.push_back(hit.rect);
+        return out;
+    }
+    // The tools panel's own clickable parts, in draw order: the band of each number
+    // and each button, the [-] [+] boxes beside the numbers, and the track of each
+    // slider with the range its two ends stand for.  What the settings accessors
+    // above report are the settings rows only, whatever base the band is showing.
+    std::vector<SDL_Rect> tool_rows() const {
+        std::vector<SDL_Rect> out;
+        for (const HitRow& hit : hit_rows_)
+            if (is_tools_row(hit.row))
+                out.push_back(hit.rect);
+        return out;
+    }
+    std::vector<Stepper> tool_steppers() const {
+        std::vector<Stepper> out;
+        for (const HitStep& hit : hit_steps_)
+            if (is_tools_row(hit.row))
+                out.push_back({hit.rect, hit.row, hit.delta});
+        return out;
+    }
+    // The sliders the tools panel laid out: the track it drew, how far that track came
+    // out filled, which row the slider belongs to, and the range it stands for.  The
+    // fill is recorded as well as the track because the bar and the number beside it
+    // are read from the one stored value, which is what makes them agree.
+    struct Slider {
+        SDL_Rect track;
+        SDL_Rect fill;
+        Row row;
+        int min;
+        int max;
+    };
+    std::vector<Slider> tool_sliders() const {
+        std::vector<Slider> out;
+        for (const HitSlider& hit : hit_sliders_)
+            out.push_back({hit.track, hit.fill, hit.row, hit.min, hit.max});
         return out;
     }
 
 private:
     void init(const std::string& title);
+    // The tools panel's rows are the tail of the Row enum, so a recorded hit
+    // belongs to the settings panel when it is not one of them.
+    static bool is_tools_row(Row row) { return row >= kRowMetroBpm; }
+    // A slider's track, and the range its left end and right end stand for: what a
+    // click or a drag along it is measured against.
+    struct HitSlider {
+        SDL_Rect track;
+        SDL_Rect fill;  // the same bar up to where the value it stands for reaches
+        Row row;
+        int min;
+        int max;
+    };
     std::string window_title() const;
     void set_window_icon();  // the committed artwork: titlebar and taskbar
     void capture_frame(const std::string& path);
@@ -217,6 +282,7 @@ private:
 
     void draw();
     void draw_waveform();
+    void draw_tools_panel();
     void handle_key(const SDL_Event& e);
     void handle_left_click(int x, int y);
     void draw_help_overlay();
@@ -224,12 +290,31 @@ private:
     void finish_open_file();
     void set_status(const std::string& message, double seconds);
 
+    // Running the metronome is the tools panel's whole job, and the two calls that
+    // do it are the two halves of the handover the sound card takes part in: start
+    // holds the file where it is and takes the card, stop gives the card back without
+    // starting the file.  Both are also what the panel leaves behind when it is put
+    // away, so stopping is safe to call when nothing is running.
+    void start_metronome();
+    // 'resume_output' hands the sound card back to a loaded file: true when the click
+    // is simply being stopped, false when the file is on its way out anyway.
+    void stop_metronome(bool resume_output = true);
+    void toggle_metronome();
+    // 'Tap tempo': the beat of a tap is the gap before it, so the tempo is the
+    // average of the recent gaps, oldest and longest ones thrown out first.
+    void register_tap();
+    void begin_drag(const HitSlider& slider);
+    void drag_to(int x);
+
     static bool point_in(const SDL_Rect& r, int x, int y) {
         return r.w > 0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     }
 
     Player* player_;
     Settings* settings_;
+    // The metronome the tools panel runs, owned by whoever handed it in (main.cpp, or
+    // a test with one built to stay silent).  null means the panel has nothing to run.
+    Metronome* metronome_ = nullptr;
     std::string title_;  // window-title suffix when no file is loaded
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
@@ -258,8 +343,9 @@ private:
     // on at the end of the frame it was clicked in.
     bool quitting_ = false;
 
-    // Clickable areas, recorded by draw() and hit-tested by the event loop:
-    // the rows of the settings overlay, and the [-] [+] boxes under them.
+    // Clickable areas, recorded by draw() and hit-tested by the event loop: the rows
+    // and [-] [+] boxes of whichever panel drew them last, and the sliders of the
+    // tools panel.
     struct HitRow {
         SDL_Rect rect;
         Row row;
@@ -275,6 +361,14 @@ private:
     SDL_Rect close_button_{};  // the 'X' in the waveform's top-right corner
     std::vector<HitRow> hit_rows_;
     std::vector<HitStep> hit_steps_;
+    std::vector<HitSlider> hit_sliders_;
+    // A slider being dragged: which row its track belongs to, and the track's own x
+    // and width, so a motion event can be turned back into a number.  drag_row_ is
+    // -1 between presses.
+    int drag_row_ = -1;
+    int drag_min_ = 0, drag_max_ = 0, drag_track_x_ = 0, drag_track_w_ = 0;
+    // 'Tap tempo': when the recent taps landed, oldest first (see register_tap()).
+    std::vector<std::chrono::steady_clock::time_point> taps_;
 
     // Practice mode lives in the Player; the button only asks for it and shows
     // whether it was asked for, so it reads correctly before a file is loaded.

@@ -10,6 +10,7 @@
 
 #include "decoder.h"
 #include "filepicker.h"
+#include "metronome.h"
 #include "player.h"
 #include "settings.h"
 #include "ui.h"
@@ -147,6 +148,12 @@ int main(int argc, char** argv) {
         settings.set_last_dir(directory_of(path));
     }
 
+    // A metronome with no file, no sample and no link to the player: it opens its
+    // own output device when it starts and releases it when it stops, so it outlives
+    // every file the "Load" button brings in.  The UI hands the sound card from one
+    // to the other; --no-audio keeps this one silent for the test harnesses.
+    Metronome metronome(kMetroSampleRate, no_audio);
+
     try {
         std::unique_ptr<Ui> ui;
         if (player)
@@ -154,6 +161,7 @@ int main(int argc, char** argv) {
         else
             ui = std::make_unique<Ui>(settings, "no file");
         ui->set_loader(open_file);
+        ui->set_metronome(&metronome);
         if (open_dialog)
             ui->request_open_file();  // what the "Load" button does
         return ui->run(autoexit, dump_path, dump_help, dump_settings);
