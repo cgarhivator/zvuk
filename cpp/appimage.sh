@@ -9,8 +9,8 @@
 # checkout location (same idea as cpp/build.sh and cpp/deps.sh).
 #
 # What it does:
-#   1. builds (if cpp/build/<app> is missing) and installs into a staging
-#      AppDir:  appdir/usr/bin/<app> + appdir/usr/lib/*.so
+#   1. brings cpp/build up to date and installs into a staging AppDir:
+#      appdir/usr/bin/<app> + appdir/usr/lib/*.so
 #      The installed binary's RUNPATH is $ORIGIN/../lib, which is exactly this
 #      layout, so the bundled libraries are found inside the image with no
 #      patching and no absolute paths.
@@ -106,8 +106,13 @@ fill_template() {
 }
 
 # ---------------------------------------------------------------- 1. the build
-if [ ! -x "$BUILD/$APP_BIN" ]; then
-    echo "no $BUILD/$APP_BIN; building first"
+# Always build.  cmake is incremental, so an up to date tree costs nothing, and
+# building only when the binary is absent would let a release ship a binary that
+# predates the sources it is named after (a version bump included).
+if [ -f "$BUILD/CMakeCache.txt" ]; then
+    cmake --build "$BUILD" -j"$(nproc 2>/dev/null || echo 4)" >/dev/null
+else
+    echo "no configured build in $BUILD; configuring and building"
     sh "$CPP/build.sh"
 fi
 

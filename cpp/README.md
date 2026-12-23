@@ -355,9 +355,11 @@ tar -C cpp/dist -czf zvuk.tar.gz bin lib          # a folder to unpack anywhere
 sh cpp/appimage.sh                                # one .AppImage file
 ```
 
-`cpp/appimage.sh` builds (if needed), installs into a staging `cpp/appdir`, adds
-what an AppImage needs around the binary (`AppRun`, `zvuk.desktop`, its icons,
-metainfo), and packs the whole thing with
+`cpp/appimage.sh` builds first - an incremental `cmake --build`, so an up to date
+tree costs nothing, but a tree that has changed is never packed with a binary that
+predates it - then installs into a staging `cpp/appdir`, adds what an AppImage needs
+around the binary (`AppRun`, `zvuk.desktop`, its icons, metainfo), and packs the
+whole thing with
 [appimagetool](https://github.com/AppImage/appimagetool) into a single
 self-mounting executable:
 
