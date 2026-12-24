@@ -4,7 +4,10 @@
 // exact beat grid, put the accent on the first beat of the measure and a plain
 // click on the rest, follow the tempo and bar length it is given, keep playing a
 // click that runs across several output buffers, follow a tempo change mid-run, and
-// be silent when it is not running.  Nothing here opens a sound card.
+// be silent when it is not running.  In practice mode every measure that finishes
+// adds the practice step to the tempo the next one plays at, up to the tempo the
+// metronome goes to, and stopping puts the tempo that was set back.  Nothing here
+// opens a sound card.
 //
 //   t_metronome
 #include "metronome.h"
@@ -109,6 +112,44 @@ std::vector<Onset> accents(const std::vector<Onset>& got) {
 }
 
 long long period_at(int bpm) { return 60LL * kMetroSampleRate / bpm; }
+
+// The clicks grouped into bars, a bar being from one downbeat to the frame before the
+// next one.  Only bars that reach their own downbeat at the far end are whole, and a
+// practice ladder is read bar by bar, so a half finished bar at the end of a run is
+// left out of the measurement rather than guessed at.
+struct Bar {
+    std::vector<Onset> clicks;
+    std::vector<Onset>::const_iterator next_accent;  // the downbeat of the bar after
+};
+
+std::vector<Bar> bars(const std::vector<Onset>& got, const std::vector<Onset>& acc) {
+    std::vector<Bar> out;
+    for (size_t i = 0; i + 1 < acc.size(); ++i) {
+        Bar bar;
+        for (const Onset& o : got) {
+            if (o.frame < acc[i].frame)
+                continue;
+            if (o.frame >= acc[i + 1].frame)
+                break;
+            bar.clicks.push_back(o);
+        }
+        bar.next_accent = acc.begin() + static_cast<long>(i + 1);
+        out.push_back(bar);
+    }
+    return out;
+}
+
+// The tempo a whole bar was playing at: its length is the gap between its own downbeat
+// and the next one, and at that tempo one beat is one period, so the bar is as many
+// periods as it has clicks.  The gap that closes a bar already belongs to the new
+// tempo - the ladder steps up on the downbeat, not part way through a bar - which is
+// why a bar is measured by its length and not by the gaps between its own clicks.
+double measured_bar_bpm(const Bar& bar) {
+    if (bar.clicks.empty())
+        return 0.0;
+    const double span = static_cast<double>(bar.next_accent->frame - bar.clicks.front().frame);
+    return 60.0 * kMetroSampleRate * static_cast<double>(bar.clicks.size()) / span;
+}
 
 // The beats must sit on one grid across the whole run: each one a whole number of
 // periods from the first, within a frame, and each gap the beat period.  130 BPM is
@@ -352,6 +393,265 @@ int main() {
             if (v != 0.0f)
                 fail("a click sounded after stop()");
         std::printf("  OK  silent while stopped, downbeat on the first block after start\n");
+    }
+
+    // Practice mode: one bar is one repetition, the tempo that was set is bar one,
+    // and every bar that finishes adds the step to the tempo the next one plays at.
+    // The step is a number of BPM here rather than the percent a song's speed moves
+    // by, but it is the same row in the settings behind both.
+    {
+        Metronome m(kMetroSampleRate, true);
+        m.set_bpm(100);
+        m.set_beats(4);
+        if (m.practice_mode())
+            fail("practice is on before it was asked for");
+        if (m.practice_rep() != 0)
+            fail("practice_rep() is " + std::to_string(m.practice_rep()) + " with practice off");
+        m.set_practice(true, 3);
+        if (!m.practice_mode())
+            fail("practice mode did not turn on");
+        if (m.practice_step_bpm() != 3)
+            fail("practice_step_bpm(): " + std::to_string(m.practice_step_bpm()));
+        if (m.base_bpm() != 100)
+            fail("base_bpm(): " + std::to_string(m.base_bpm()));
+        if (m.practice_rep() != 1)
+            fail("practice_rep() at the start of a run: " + std::to_string(m.practice_rep()));
+        m.start();
+        // 506880 frames: five whole bars at 100, 103, 106, 109 and 112 BPM, and well
+        // into the sixth bar, the one the click is on now at 115.
+        Samples s;
+        pump(m, s, 990, 512);
+        const std::vector<Onset> got = onsets(s), acc = accents(got);
+        const std::vector<Bar> bs = bars(got, acc);
+        const int want[5] = {100, 103, 106, 109, 112};
+        if (bs.size() != 5)
+            fail("100 BPM practice: " + std::to_string(bs.size()) + " full bars, expected 5");
+        for (size_t i = 0; i < bs.size() && i < 5; ++i) {
+            if (bs[i].clicks.size() != 4)
+                fail("100 BPM practice: bar " + std::to_string(i + 1) + " has " +
+                     std::to_string(bs[i].clicks.size()) + " clicks, expected 4");
+            const double bpm = measured_bar_bpm(bs[i]);
+            if (std::fabs(bpm - want[i]) > 1.0)
+                fail("100 BPM practice: bar " + std::to_string(i + 1) + " plays at " +
+                     std::to_string(bpm) + " BPM, expected " + std::to_string(want[i]));
+        }
+        for (const Bar& bar : bs)
+            for (const Onset& o : bar.clicks)
+                if (o.frame != bar.clicks.front().frame && o.peak >= bar.clicks.front().peak)
+                    fail("100 BPM practice: a bar has two clicks as loud as its downbeat");
+        const int rep = m.practice_rep();
+        const int bpm = m.bpm();
+        if (rep != 6 || bpm != 115)
+            fail("100 BPM practice: bar " + std::to_string(rep) + " at " + std::to_string(bpm) +
+                 " BPM, expected bar 6 at 115 BPM");
+        m.stop();
+        if (m.bpm() != 100)
+            fail("practice stop: bpm is " + std::to_string(m.bpm()) + ", expected the 100 it was set to");
+        if (m.practice_rep() != 1)
+            fail("practice stop: rep is " + std::to_string(m.practice_rep()));
+        std::printf("  OK  100 BPM with 3 a bar walks %d, %d, %d, %d, %d BPM: %zu full bars, "
+                    "%zu clicks, bar %d at %d BPM, and stop puts 100 back\n",
+                    want[0], want[1], want[2], want[3], want[4], bs.size(), got.size(), rep, bpm);
+    }
+
+    // The ladder climbs to the fastest tempo the metronome goes to and stays there.
+    // That ceiling is its own 250 BPM, not the "Practice max %" row, which is about
+    // how fast a song may be taken.
+    {
+        Metronome m(kMetroSampleRate, true);
+        m.set_bpm(248);
+        m.set_beats(4);
+        m.set_practice(true, 5);
+        m.start();
+        Samples s;
+        pump(m, s, 400, 512);  // 204800 frames: a bar at 248, then bars at 250
+        if (m.bpm() != kMaxMetroBpm)
+            fail("the 250 BPM ceiling: bpm() is " + std::to_string(m.bpm()) + " mid-run");
+        const int capped_rep = m.practice_rep();
+        m.stop();
+        const std::vector<Onset> got = onsets(s), acc = accents(got);
+        const std::vector<Bar> bs = bars(got, acc);
+        if (bs.size() < 3)
+            fail("the 250 BPM ceiling: only " + std::to_string(bs.size()) + " full bars");
+        for (size_t i = 1; i < bs.size(); ++i) {
+            const double bpm = measured_bar_bpm(bs[i]);
+            if (std::fabs(bpm - kMaxMetroBpm) > 1.0)
+                fail("the 250 BPM ceiling: bar " + std::to_string(i + 1) + " plays at " +
+                     std::to_string(bpm) + " BPM");
+        }
+        if (m.bpm() != 248)
+            fail("the 250 BPM ceiling: stop left " + std::to_string(m.bpm()) +
+                 " BPM, expected the 248 it was set to");
+        std::printf("  OK  248 BPM with 5 a bar caps at %d BPM: %zu bars to bar %d, none "
+                    "faster, and stop puts 248 back\n",
+                    kMaxMetroBpm, bs.size(), capped_rep);
+    }
+
+    // What a repetition is follows the bar length: with one beat to the bar every
+    // click closes one, so the ladder steps on every click.
+    {
+        Metronome m(kMetroSampleRate, true);
+        m.set_bpm(120);
+        m.set_beats(1);
+        m.set_practice(true, 2);
+        m.start();
+        Samples s;
+        pump(m, s, 200, 512);  // 102400 frames: about five clicks even at 120 BPM
+        if (m.bpm() <= 120)
+            fail("one beat a bar: bpm() is " + std::to_string(m.bpm()) + " mid-run");
+        const int stepped_bpm = m.bpm();
+        m.stop();
+        const std::vector<Onset> got = onsets(s);
+        if (got.size() < 5)
+            fail("one beat a bar: only " + std::to_string(got.size()) + " clicks");
+        for (size_t i = 1; i < got.size(); ++i) {
+            const int want = 120 + 2 * static_cast<int>(i - 1);
+            const long long gap = got[i].frame - got[i - 1].frame;
+            if (std::llabs(gap - period_at(want)) > 1)
+                fail("one beat a bar: click " + std::to_string(i) + " is " + std::to_string(gap) +
+                     " frames after the last one, expected " + std::to_string(period_at(want)) +
+                     " for " + std::to_string(want) + " BPM");
+        }
+        std::printf("  OK  one beat a bar steps every click: %zu clicks, %d to %d BPM in %d BPM\n",
+                    got.size(), 120, stepped_bpm, 2);
+    }
+
+    // Editing the step while a run is going keeps the bar playing now and walks on
+    // from the tempo it reached, which is what the Player does to the repetition a
+    // song is on: a ladder does not drop back down a rung it has already climbed.
+    {
+        Metronome m(kMetroSampleRate, true);
+        m.set_bpm(120);
+        m.set_beats(4);
+        m.set_practice(true, 3);
+        m.start();
+        Samples s;
+        pump(m, s, 450, 512);  // 230400 frames: two bar boundaries, so bar 3 at 126
+        if (m.practice_rep() != 3)
+            fail("step edit mid-run: bar " + std::to_string(m.practice_rep()) +
+                 ", expected 3");
+        if (m.bpm() != 126)
+            fail("step edit mid-run: " + std::to_string(m.bpm()) + " BPM, expected 126");
+        m.set_practice_ramp(1);
+        if (m.practice_step_bpm() != 1)
+            fail("set_practice_ramp(): step is " + std::to_string(m.practice_step_bpm()));
+        if (m.bpm() != 126)
+            fail("set_practice_ramp(): jumped the bar playing now to " + std::to_string(m.bpm()));
+        if (m.base_bpm() != 126)
+            fail("set_practice_ramp(): base is " + std::to_string(m.base_bpm()) +
+                 ", expected the 126 it reached");
+        pump(m, s, 480, 512);  // through bar 4 at 127, and into bar 5
+        m.stop();
+        const std::vector<Onset> got = onsets(s), acc = accents(got);
+        const std::vector<Bar> bs = bars(got, acc);
+        if (bs.size() != 5)
+            fail("step edit mid-run: " + std::to_string(bs.size()) + " full bars, expected 5");
+        if (bs.size() >= 5) {
+            const double bar3 = measured_bar_bpm(bs[2]), bar4 = measured_bar_bpm(bs[3]);
+            if (std::fabs(bar3 - 126) > 1.0)
+                fail("step edit mid-run: the bar it was on plays at " + std::to_string(bar3));
+            if (std::fabs(bar4 - 127) > 1.0)
+                fail("step edit mid-run: the next bar plays at " + std::to_string(bar4) +
+                     ", expected 127");
+        }
+        if (m.bpm() != 126)
+            fail("step edit mid-run: stop left " + std::to_string(m.bpm()) +
+                 " BPM, expected the re-anchored base 126");
+        std::printf("  OK  step 3 to 1 mid-run: bar at 126 BPM holds, the next walks on at 127\n");
+    }
+
+    // Naming a tempo while a practice run is going restarts the ladder there, and a
+    // step below one is still a step.
+    {
+        Metronome m(kMetroSampleRate, true);
+        m.set_practice(true, 0);
+        if (m.practice_step_bpm() != 1)
+            fail("step 0: practice_step_bpm() is " + std::to_string(m.practice_step_bpm()));
+        m.set_bpm(120);
+        m.set_beats(4);
+        m.start();
+        Samples s;
+        pump(m, s, 350, 512);  // 179200 frames: whole bars at 120 and 121, into the one at 122
+        const std::vector<Onset> got = onsets(s), acc = accents(got);
+        const std::vector<Bar> bs = bars(got, acc);
+        if (bs.size() < 2)
+            fail("one BPM a bar: only " + std::to_string(bs.size()) + " full bars");
+        if (bs.size() >= 2) {
+            if (std::fabs(measured_bar_bpm(bs[0]) - 120) > 1.0)
+                fail("one BPM a bar: bar 1 at " + std::to_string(measured_bar_bpm(bs[0])));
+            if (std::fabs(measured_bar_bpm(bs[1]) - 121) > 1.0)
+                fail("one BPM a bar: bar 2 at " + std::to_string(measured_bar_bpm(bs[1])));
+        }
+        if (m.practice_rep() != 3 || m.bpm() != 122)
+            fail("one BPM a bar: bar " + std::to_string(m.practice_rep()) + " at " +
+                 std::to_string(m.bpm()) + " BPM, expected bar 3 at 122 BPM");
+        m.set_bpm(150);  // renaming the tempo mid-run
+        if (m.base_bpm() != 150)
+            fail("renaming a tempo mid-run: base is " + std::to_string(m.base_bpm()));
+        if (m.practice_rep() != 1)
+            fail("renaming a tempo mid-run: bar " + std::to_string(m.practice_rep()) +
+                 ", expected 1");
+        pump(m, s, 110, 512);  // past the bar boundary after it, which climbs from the new base
+        if (m.practice_rep() != 2 || m.bpm() != 151)
+            fail("renaming a tempo mid-run: bar " + std::to_string(m.practice_rep()) + " at " +
+                 std::to_string(m.bpm()) + " BPM, expected bar 2 at 151 BPM");
+        m.stop();
+        if (m.bpm() != 150)
+            fail("renaming a tempo mid-run: stop leaves " + std::to_string(m.bpm()));
+        std::printf("  OK  a step of 0 is 1 BPM, and naming a tempo mid-run restarts the "
+                    "ladder there: 120, 121, then 150, 151\n");
+    }
+
+    // Switching practice on and off under a running click: a tempo already reached is
+    // not dropped when the mode goes away, and START takes the ladder from the tempo
+    // the click is actually at when the mode is switched on.
+    {
+        Metronome m(kMetroSampleRate, true);
+        m.set_bpm(120);
+        m.set_beats(4);
+        m.start();
+        Samples s;
+        pump(m, s, 300, 512);  // 153600 frames at 120: three bars, and it climbs nowhere
+        if (m.bpm() != 120)
+            fail("practice off: the click moved to " + std::to_string(m.bpm()) + " BPM on its own");
+        m.set_practice(true, 2);  // anchored at the 120 it is playing at
+        pump(m, s, 91, 512);      // 46592 frames more: into the bar at 122, short of its end
+        if (m.practice_rep() != 2)
+            fail("practice on mid-run: bar " + std::to_string(m.practice_rep()) +
+                 ", expected 2");
+        if (m.bpm() != 122)
+            fail("practice on mid-run: bar after it is at " + std::to_string(m.bpm()) +
+                 " BPM, expected 122");
+        m.set_practice(false, 2);
+        if (m.practice_mode())
+            fail("practice off: practice_mode() is still on");
+        if (m.practice_rep() != 0)
+            fail("practice off: practice_rep() is " + std::to_string(m.practice_rep()));
+        if (m.bpm() != 122)
+            fail("practice off: dropped the click to " + std::to_string(m.bpm()) +
+                 " BPM, expected it to stay at 122");
+        pump(m, s, 350, 512);  // a bar at 122 and its boundary: with the ladder off, nothing moves
+        if (m.bpm() != 122)
+            fail("practice off: moved to " + std::to_string(m.bpm()) + " BPM without the ladder");
+        m.stop();
+        if (m.bpm() != 122)
+            fail("practice off: stop left " + std::to_string(m.bpm()) +
+                 " BPM, expected the 122 it was switched off at");
+        m.set_practice(true, 2);  // on again, so the ladder takes the 122 it was left at
+        m.start();
+        if (m.bpm() != 122)
+            fail("a new practice run: starts at " + std::to_string(m.bpm()) +
+                 " BPM, expected the 122 it was left at");
+        pump(m, s, 800, 512);
+        const int climbed_bpm = m.bpm();
+        m.stop();
+        if (climbed_bpm < 124 || climbed_bpm > kMaxMetroBpm)
+            fail("a new practice run: climbed to " + std::to_string(climbed_bpm));
+        if (m.bpm() != 122)
+            fail("a new practice run: stop left " + std::to_string(m.bpm()) +
+                 " BPM, expected the 122 the run started at");
+        std::printf("  OK  practice on and off mid-run: 120 holds, 122 reached, 122 kept, "
+                    "and a new run walks on from 122\n");
     }
 
     if (failures) {

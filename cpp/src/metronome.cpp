@@ -91,6 +91,10 @@ void Metronome::reset_clock() {
 
 void Metronome::set_bpm(int bpm) {
     bpm = std::max(kMinMetroBpm, std::min(kMaxMetroBpm, bpm));
+    // The tempo that is asked for is the one a practice ladder climbs from, so
+    // naming a tempo restarts the ladder there.
+    base_bpm_.store(bpm, std::memory_order_relaxed);
+    practice_rep_.store(1, std::memory_order_relaxed);
     if (bpm == bpm_.exchange(bpm))
         return;
     realign_.store(true, std::memory_order_relaxed);
@@ -115,10 +119,59 @@ double Metronome::beat_period_frames() const {
     return static_cast<double>(sr_) * 60.0 / static_cast<double>(bpm());
 }
 
+void Metronome::set_practice(bool on, int step_bpm) {
+    step_bpm_.store(std::max(1, step_bpm), std::memory_order_relaxed);
+    if (practice_.load(std::memory_order_relaxed) == on)
+        return;
+    // Turning the mode on or off takes the tempo the click is at as the one the
+    // ladder starts from: a click that is already running does not jump when it
+    // starts practising, and one that stops practising stays at the tempo it got to
+    // rather than dropping back to where the run began.
+    practice_.store(on, std::memory_order_relaxed);
+    base_bpm_.store(bpm(), std::memory_order_relaxed);
+    practice_rep_.store(1, std::memory_order_relaxed);
+}
+
+void Metronome::set_practice_ramp(int step_bpm) {
+    step_bpm_.store(std::max(1, step_bpm), std::memory_order_relaxed);
+    // Only the size of the steps changes, so the ladder is re-anchored on the tempo
+    // it has already reached rather than left where it started: a step made bigger
+    // or smaller mid-run keeps the click at the tempo it is at and walks from there,
+    // rather than dropping back down a rung it has already climbed.
+    if (!practice_.load(std::memory_order_relaxed))
+        return;
+    base_bpm_.store(bpm(), std::memory_order_relaxed);
+    practice_rep_.store(1, std::memory_order_relaxed);
+}
+
+bool Metronome::practice_mode() const {
+    return practice_.load(std::memory_order_relaxed);
+}
+
+int Metronome::practice_step_bpm() const {
+    return step_bpm_.load(std::memory_order_relaxed);
+}
+
+int Metronome::base_bpm() const {
+    return base_bpm_.load(std::memory_order_relaxed);
+}
+
+int Metronome::practice_rep() const {
+    if (!practice_.load(std::memory_order_relaxed))
+        return 0;
+    return practice_rep_.load(std::memory_order_relaxed);
+}
+
 bool Metronome::start() {
     if (running_.load(std::memory_order_relaxed))
         return true;
     reset_clock();
+    // A run starts at the tempo that was set, which is also where its practice
+    // ladder starts: one that climbed on the run before does not carry over.
+    if (practice_.load(std::memory_order_relaxed)) {
+        bpm_.store(base_bpm_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        practice_rep_.store(1, std::memory_order_relaxed);
+    }
     if (!no_audio_ && !device_) {
         device_ = new ma_device();
         ma_device_config cfg = make_device_config(sr_, kMetroChannels);
@@ -161,6 +214,10 @@ void Metronome::stop() {
         device_ = nullptr;
     }
     reset_clock();
+    // The ladder is a property of the run, not of the settings: whatever tempo a
+    // practice ramp climbed to, stopping leaves the tempo the run started at.
+    bpm_.store(base_bpm_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    practice_rep_.store(1, std::memory_order_relaxed);
 }
 
 bool Metronome::running() const {
@@ -176,8 +233,9 @@ unsigned int Metronome::render(float* out, unsigned int frames) {
         return frames;
 
     const int beats = std::max(kMinMetroBeats, beats_.load(std::memory_order_relaxed));
-    double period = static_cast<double>(sr_) * 60.0 /
-                    static_cast<double>(std::max(kMinMetroBpm, bpm_.load(std::memory_order_relaxed)));
+    int bpm = std::max(kMinMetroBpm, std::min(kMaxMetroBpm, bpm_.load(std::memory_order_relaxed)));
+    double period = static_cast<double>(sr_) * 60.0 / static_cast<double>(bpm);
+    const bool practice = practice_.load(std::memory_order_relaxed);
     // A tempo change is taken here rather than in set_bpm(), so the grid stays
     // something only this thread moves: the next click lands a full new period
     // from where the grid currently is.  That is what keeps a slider drag from
@@ -209,8 +267,7 @@ unsigned int Metronome::render(float* out, unsigned int frames) {
     // in the next buffer, so it waits for it rather than being written halfway or
     // dropped.  That also keeps every beat this loop takes starting at or after
     // this buffer's first frame.
-    for (long long at = std::llround(next_beat_); at < buf_end;
-         next_beat_ += period, at = std::llround(next_beat_)) {
+    for (long long at = std::llround(next_beat_); at < buf_end; at = std::llround(next_beat_)) {
         const std::vector<float>& click =
             beat_index_ == 0 ? click_accent_ : click_plain_;
         const long long first = std::max(at, frame_);
@@ -226,8 +283,34 @@ unsigned int Metronome::render(float* out, unsigned int frames) {
         // next buffer's first.
         tail_.assign(click.begin() + static_cast<long long>(last - at), click.end());
         clicks_.fetch_add(1, std::memory_order_relaxed);
-        if (++beat_index_ >= beats)
+        // The next beat is one period of the bar this one is in away, so a bar of N
+        // beats is N of those and its span does not shrink when the ladder steps up:
+        // a new tempo starts at the next bar's downbeat rather than eating a quarter
+        // of the bar it is reached in.  Adding the period before the bar wrap below
+        // is what makes that true.
+        next_beat_ += period;
+        if (++beat_index_ >= beats) {
             beat_index_ = 0;
+            // A bar has finished, which is one repetition of the practice ladder:
+            // the bar after it plays `practice_step_bpm` higher.  The tempo moves
+            // here, on the thread that owns the grid, and `period` with it - the
+            // loop reads `period` again on the next beat, so every gap of the next
+            // bar is measured at the new tempo.
+            // The ladder climbs to the fastest tempo this class allows and stays
+            // there: 250 BPM is the metronome's own ceiling, and the practice ramp
+            // of a song never asks the click to go faster than it can go.
+            if (practice) {
+                const int step = std::max(1, step_bpm_.load(std::memory_order_relaxed));
+                const int rep = practice_rep_.fetch_add(1, std::memory_order_relaxed);
+                const int rung = std::min(kMaxMetroBpm,
+                                          base_bpm_.load(std::memory_order_relaxed) + step * rep);
+                if (rung != bpm) {
+                    bpm = rung;
+                    bpm_.store(rung, std::memory_order_relaxed);
+                    period = static_cast<double>(sr_) * 60.0 / static_cast<double>(rung);
+                }
+            }
+        }
         // The grid advances by the period instead of being re-derived from the
         // beat number, but it advances as a fractional frame count: 130 BPM is
         // 20353.846 frames, and rounding each beat off the running grid leaves

@@ -535,12 +535,12 @@ including the details that used to differ between builds.
 | `Ctrl` + `Shift` + `Up` / `Down` | Fine pitch, ±10 cents |
 | `I` / `O` | Loop-in / loop-out at the playhead (plain `O`, not `Ctrl` + `O`) |
 | `K` / `Backspace` | Clear loop points |
-| `P` | Practice mode on / off (the same as the **Practice** button) |
+| `P` | Practice mode on / off (the same as the **Practice** button) — a song ramps by percent a repetition, the click by BPM a bar |
 | `F1` | Toggle the help overlay (moved here from `H`) |
 | `S` | Toggle the settings panel (per-file speed/pitch saving, remembered window) |
 | `W` | Remember window position and size, on / off (the same as the panel's **Remember window** row) |
 | `PageUp` / `PageDown` | Window scale ×1.10 / ÷1.10 |
-| `Tab` | Swap the waveform band for the **tools** band (the metronome), and back again |
+| `Tab` | Swap the waveform band for the **tools** band (the metronome), and back again — a playing song is paused on the way in, the click stops on the way back |
 | click a settings or tools number, then digits | Type a new value: `Enter` saves it, `Tab` saves it and stops there, `Backspace` deletes a digit |
 | click a settings or tools row's `-` / `+` box | Move that row by one, clamped to its range |
 | drag a tools bar | Set the tempo or the beats it measures, from wherever the press lands |
@@ -600,7 +600,7 @@ While it is on and both loop points are set, each repetition of that segment pla
 a little faster than the one before it:
 
 * the ramp starts from the speed you had just set, and every wrap adds the
-  **Practice step %** row (an integer from 1 to 5, 1 by default);
+  **Practice step** row (an integer from 1 to 5, 1 by default);
 * it stops climbing at **Practice max %** (50–150, 100 by default), and a cap below
   the speed you started from simply holds that speed;
 * the bottom-left readout counts the repetitions — `PRACTICE: rep 7` while it runs,
@@ -618,6 +618,29 @@ speed actually playing, which is what the `SPEED:` line in the bottom-left reado
 shows.
 Pressing `+` or `-`, pressing `0`, or turning the mode off and on again restarts the
 ladder from that speed; `r` and clicking the waveform leave the ladder where it is.
+
+**The same switch practises the click** — with the tools band open, `P` or the
+**Practice** button puts the metronome on a ladder of its own, using the same
+**Practice step** row read a different way: not a percent per repetition but **that
+many BPM per bar**.  The tempo `START` runs at is the first bar, every bar that
+finishes adds the step, and the click holds there once it reaches 250 BPM — this
+metronome's own fastest tempo, which is why the ramp does not stop at **Practice max
+%**: that row caps a song's speed, and a percentage of it means nothing to a tempo.
+With practice off the click simply holds the tempo it was given.  The line under
+**START** says which bar is playing (`Practice bar 3 at 126 BPM, Space stops`), and
+where a file is open the bottom-left `PRACTICE: rep 3` counts whichever ladder is
+actually running — the click's bar while the click runs, the song's repetition
+otherwise.
+
+The click's ramp lives in `Metronome` (`set_practice()`, `set_practice_ramp()`,
+`base_bpm()`, `practice_rep()`) and is a property of the run rather than of the
+settings: `STOP` puts
+back the tempo the run started at, and a climb never rewrites the saved `metro_bpm`,
+so the next `START` begins again from the tempo you set.  Naming a tempo while a
+practising click runs — typing it, dragging its bar, or `Tap tempo` — restarts the
+ladder from there.  Editing **Practice step** mid-run re-anchors the ladder on the
+tempo it has already reached, so it never drops the click back down, and as with a
+song the bar playing now is left alone: the new step takes over from the next bar.
 
 ## Tools: the metronome
 
@@ -638,6 +661,7 @@ showing stays showing.
 | **Beats in a bar** bar and box | 1–13 | the meter.  The first beat of every bar is accented |
 | **START** / **STOP** | — | runs the click, and stops it |
 | `Space` | — | the same key as that button: it runs the click, and stops it again.  Over the waveform it is still play / pause |
+| `P` / the **Practice** button | 1–5 | practises the click: every bar that finishes adds that many BPM to the tempo (see **Practice mode** above) |
 
 A bar and its box are one value drawn twice, not two controls that have to be kept in
 step: the knob, the filled part of the bar and the digits in the box are each read from
@@ -656,16 +680,18 @@ from the frames it has been given rather than from wall time.  Starting it mid-r
 new tempo re-anchors the next beat one full new period ahead, so changing BPM or the
 meter while it runs does not stutter or drop a beat.
 
-**A click and a song are never audible together.**  `START` pauses the player and hands
-the sound card to the metronome (`Player::pause_output()`, which closes the player's
-device and makes its `consume()` answer silence); stopping hands the card back
-(`resume_output()`) and leaves the song paused where it was, because taking the card
-back opens the gate rather than starting a run.  With the tools band open `Space` is the
-button's key, so it is not what continues the song: `Tab` back to the waveform and `Space`
-there continues from that position.  `Tab` away, `L` / the **Load** button, and quitting
-all stop the click; the last two do not open the player's device again, since nothing is
-about to play.  Only `Space` leaves the band open with the song still paused where the
-click interrupted it.
+**A click and a song are never audible together.**  `Tab` into the band pauses a playing
+song on the way in — paused rather than silenced, so the card is still the player's until
+the click actually needs it — and `Tab` back stops the click, so neither band is ever
+sounding under the other.  `START` pauses the player and hands the sound card to the
+metronome (`Player::pause_output()`, which closes the player's device and makes its
+`consume()` answer silence); stopping hands the card back (`resume_output()`) and leaves the
+song paused where it was, because taking the card back opens the gate rather than starting a
+run.  With the tools band open `Space` is the button's key, so it is not what continues the
+song: `Tab` back to the waveform and `Space` there continues from that position.  `Tab`
+away, `L` / the **Load** button, and quitting all stop the click; the last two do not open
+the player's device again, since nothing is about to play.  Only `Space` leaves the band
+open with the song still paused where the click interrupted it.
 
 **Tap tempo** reads a rate rather than the gap between two clicks, so it does not care
 how fast the hand is: taps older than two and a half seconds are dropped, the remaining
@@ -689,7 +715,7 @@ pitches** button.  `W` flips the window toggle without opening the panel.
 | row | range | default | what it decides |
 |---|---|---|---|
 | **Speed step %** | 1–10 | 3 | how far one `+`, `-`, `Up` or `Down` press moves the speed |
-| **Practice step %** | 1–5 | 1 | how much a practice repetition adds |
+| **Practice step** | 1–5 | 1 | how much a practice repetition adds — a percent for a song, so many BPM a bar for the click |
 | **Practice max %** | 50–150 | 100 | the speed a practice ramp stops at |
 | **Skip step (sec)** | 1–60 | 1 | how many seconds `Left` / `Right` move the playhead — the only arrows that skip |
 

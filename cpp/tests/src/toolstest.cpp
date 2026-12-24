@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
 // Headless test for the tools panel Tab puts where the waveform is: its layout,
-// the two numbers it holds (typed, stepped, dragged), the tap tempo button, and
-// the click that runs from it - Space being that button's key while the band is
-// open - including the two things that make it usable at all: it runs with no file
-// loaded, and a file and the click are never sounding at the same time.
+// the two numbers it holds (typed, stepped, dragged), the tap tempo button, the
+// click that runs from it - Space being that button's key while the band is open -
+// and the practice ramp the click climbs a bar at a time, including the three things
+// that make it usable at all: it runs with no file loaded, a file gives up playing on
+// the way into the band, and a file and the click are never sounding at the same time.
 //
 // Like every other harness here nothing makes a sound: the Metronome is built
 // with no_audio, so it opens no output device, and the Player is built with
@@ -21,6 +22,7 @@
 
 #include <SDL.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -482,6 +484,95 @@ static void test_no_file(Ui& ui, Metronome& metro) {
     check("  a run started from the keyboard stops from the keyboard too", !metro.running());
 }
 
+// ---------------------------------------------------------------- the practice ramp
+// `p` in the band is the switch the bottom panel's Practice button is, and the click
+// practises with the same number: what it adds per bar is that many BPM rather than
+// that many percent.  The ladder belongs to the run - the tempo that was set is what
+// a bar begins from, what STOP goes back to, and what the settings still hold.
+static void test_practice(Ui& ui, Settings& settings, Metronome& metro) {
+    std::printf("\nPractising with the click\n");
+
+    const int base = 120, step = 3;
+    settings.set_metro_bpm(base);
+    settings.set_metro_beats(4);
+    settings.set_practice_step_pct(step);
+    if (!ui.tools_open()) {
+        push_key(SDLK_TAB);
+        ui.run(0.2);
+    }
+    check("the band is open for this part", ui.tools_open());
+    check("practice starts out off", !ui.practice_mode() && !metro.practice_mode());
+
+    push_key(SDLK_p);
+    ui.run(0.1);
+    check("p puts the click in practice mode", ui.practice_mode() && metro.practice_mode());
+    check_num("  with the settings' own number, as BPM a bar", metro.practice_step_bpm(), step);
+
+    push_key(SDLK_SPACE);  // START
+    ui.run(0.1);
+    check("the run begins at the tempo it was set to",
+          metro.running() && metro.bpm() == base && metro.base_bpm() == base);
+    check("  on the first bar of the ladder", metro.practice_rep() == 1 && ui.practice_rep() == 1);
+
+    // Bar by bar, each one asked for block by block the way a sound card asks for it.
+    // A bar is pumped whole, plus the block its closing downbeat needs to land in, so
+    // what is being read every time is the tempo of the bar playing now.
+    const unsigned int block = 512;
+    std::vector<float> frames(size_t(block) * kMetroChannels, 0.0f);
+    auto pump_bar = [&](int bpm) {
+        const double bar = double(metro.sample_rate()) * 60.0 / bpm * metro.beats();
+        for (int i = 0; i < int(bar / block) + 2; ++i)
+            metro.render(frames.data(), block);
+    };
+
+    int want = base;
+    for (int rep = 1; rep <= 4; ++rep) {
+        pump_bar(want);
+        want = std::min(kMaxMetroBpm, base + step * rep);
+        char what[64];
+        std::snprintf(what, sizeof what, "bar %d runs at %d BPM", rep + 1, want);
+        check(what, metro.bpm() == want);
+        check("  and the panel reads the bar it is on", ui.practice_rep() == metro.practice_rep());
+    }
+
+    push_key(SDLK_SPACE);  // STOP
+    ui.run(0.1);
+    check("Space stops it on the rung it climbed to", !metro.running());
+    check("  and puts the set tempo back", metro.bpm() == base && metro.base_bpm() == base);
+    check("  the ramp is transient: the settings hold the tempo it started at",
+          settings.metro_bpm() == base);
+    check("  and the panel goes quiet about the bar", ui.practice_rep() == 0);
+
+    push_key(SDLK_SPACE);  // START again: the ladder is a new one, from the same beginning
+    ui.run(0.1);
+    check("the next run starts the ladder over from the set tempo",
+          metro.running() && metro.bpm() == base && metro.practice_rep() == 1);
+    pump_bar(base);
+    check("  and walks on from there", metro.bpm() == base + step);
+    push_key(SDLK_SPACE);
+    ui.run(0.1);
+
+    // Practice off is the click holding the tempo it was given, ladder aside.
+    push_key(SDLK_p);
+    ui.run(0.1);
+    check("p again takes practice out of it", !ui.practice_mode() && !metro.practice_mode());
+    push_key(SDLK_SPACE);  // START
+    ui.run(0.1);
+    check_num("  with no bar count to report", metro.practice_rep(), 0);
+    for (int rep = 1; rep <= 3; ++rep)
+        pump_bar(base);
+    check("  the click holds the tempo it was set to", metro.bpm() == base);
+    push_key(SDLK_SPACE);
+    ui.run(0.1);
+    check("  and stops there", !metro.running() && metro.bpm() == base);
+
+    // Started once more and left going: the harness closing the window is what has to
+    // put the click away, which is the next check in main().
+    push_key(SDLK_SPACE);  // START
+    ui.run(0.1);
+    check("the click is left running for the window to take care of", metro.running());
+}
+
 static void test_with_file(const std::string& data) {
     std::printf("\nThe click and a file\n");
 
@@ -520,6 +611,16 @@ static void test_with_file(const std::string& data) {
 
     push_key(SDLK_TAB);
     ui.run(0.2);
+    // A file gives up playing on the way into the tools rather than when the click
+    // starts, so the click is never sounding under a song nobody asked to quiet: the
+    // bands take turns at the card.  Giving up playing is not giving up the card, so
+    // the file keeps its output until the click actually needs it.
+    check("Tab pauses a playing file", !player->is_playing());
+    check("  without taking the card from it yet", !player->output_paused());
+    const double kept = player->current_logical_time();
+    ui.run(0.2);
+    check("  and holds its place while the band is open",
+          std::fabs(player->current_logical_time() - kept) < 1e-9);
     auto click = [&](size_t i) {
         const SDL_Rect c = center_of(tool_bands(ui)[i]);
         push_click(c.x, c.y);
@@ -594,6 +695,7 @@ int main(int argc, char** argv) {
         test_numbers(settings, ui, metro);
         test_tap(settings, ui);
         test_no_file(ui, metro);
+        test_practice(ui, settings, metro);
     }  // ~Ui runs here, with the click still sounding: the window owns that stop
 
     check("the window closing stops the click", !metro.running());

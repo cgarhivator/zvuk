@@ -38,6 +38,13 @@ inline constexpr int kMetroChannels = 2;
 // values that do not divide into whole sample counts from drifting over a long
 // run: the rounding error never accumulates, because each beat is placed from
 // the grid rather than from the end of the previous one.
+//
+// Practice mode hands that tempo to the bar count: the click starts at the tempo it
+// was given and every bar it finishes adds the practice step to it, so a metronome
+// practises a passage the way a looped segment does, in BPM rather than in percent.
+// The ladder is a run rather than a setting -- START starts it at the tempo that was
+// set, STOP puts that tempo back -- so a practice run never leaves a different BPM
+// behind it.
 class Metronome {
 public:
     // 'no_audio' opens no sound card: render() still advances the beat clock, so
@@ -50,11 +57,29 @@ public:
 
     // Tempo and meter, clamped into the ranges above.  Changing either while the
     // metronome runs takes effect on the next beat rather than restarting the
-    // run, so dragging a slider does not stutter or machine-gun clicks.
+    // run, so dragging a slider does not stutter or machine-gun clicks.  Setting a
+    // tempo is also where a practice ladder starts, so it restarts the ladder.
     void set_bpm(int bpm);
     int bpm() const;
     void set_beats(int beats);
     int beats() const;
+
+    // Practice mode: the tempo walks itself.  The ladder starts at the tempo that
+    // was set and every bar that finishes adds `step_bpm` to it -- the practice
+    // step of a song, which adds a percent per repetition, read here as so many
+    // BPM per bar.  It climbs to the tempo ceiling this class already has
+    // (kMaxMetroBpm) rather than to the "Practice max %" row, which belongs to a
+    // song's speed.  `base_bpm()` is the tempo the ladder started from: START
+    // begins at it and STOP puts it back, so a run leaves the tempo it was given.
+    void set_practice(bool on, int step_bpm);
+    // A different step from here on: the ladder is re-anchored on the tempo it has
+    // already reached, so changing the step mid-run never drops the click back down.
+    void set_practice_ramp(int step_bpm);
+    bool practice_mode() const;
+    int practice_step_bpm() const;
+    int base_bpm() const;
+    // Which bar of the ladder is playing, counting from 1; 0 with practice off.
+    int practice_rep() const;
 
     // The device is opened in start() and released in stop(), so a metronome that
     // is not running holds nothing: the sound card stays free for playback.
@@ -96,6 +121,14 @@ private:
     // tempo on the audio thread, so the grid below stays single-threaded.
     std::atomic<bool> realign_{false};
     std::atomic<unsigned long> clicks_{0};
+
+    // The practice ladder, read once per bar by render(): the step it adds, the
+    // tempo it started from, and which bar is playing.  Only render() advances
+    // `practice_rep_`, so a bar is never counted twice or skipped.
+    std::atomic<bool> practice_{false};
+    std::atomic<int> step_bpm_{1};
+    std::atomic<int> base_bpm_{kDefaultMetroBpm};
+    std::atomic<int> practice_rep_{1};
 
     // One click each, laid out at construction from sr_: an accented downbeat and
     // a plain beat.  Mono; render() writes the same value to every channel.

@@ -480,6 +480,8 @@ void Ui::toggle_remember_window() {
 // The "Practice" button and the `p` key.  The ladder lives in the Player: this
 // records that the user asked for it, which is what the button and the
 // "PRACTICE:" line show, and hands the request to the player when there is one.
+// The metronome practises from the same switch, with the same number: the Player
+// adds that many percent per repetition, the click adds that many BPM per bar.
 // With no file loaded there is nothing to ramp, but the button still reads ON,
 // and set_player() passes the state on when a file does arrive.
 void Ui::toggle_practice() {
@@ -487,17 +489,27 @@ void Ui::toggle_practice() {
     if (player_)
         player_->set_practice(practice_on_, settings_->practice_step_pct(),
                               settings_->practice_max_pct());
+    if (metronome_)
+        metronome_->set_practice(practice_on_, settings_->practice_step_pct());
 }
 
 // Editing the ramp while a run is going: the repetition playing now keeps its
-// speed and the new step or ceiling takes over from the next wrap.
+// speed, and the new step or ceiling takes over from the next wrap.  The click
+// does the same thing from the bar after the one it is on.
 void Ui::apply_practice_ramp() {
     if (player_)
         player_->set_practice_ramp(settings_->practice_step_pct(),
                                    settings_->practice_max_pct());
+    if (metronome_)
+        metronome_->set_practice_ramp(settings_->practice_step_pct());
 }
 
+// Which ladder is being climbed: the one reported is the run that is actually going,
+// the click when the metronome is running and the file otherwise.  With neither
+// running it is 0, so the "PRACTICE: now +N%" line only reads a rung during a run.
 int Ui::practice_rep() const {
+    if (metronome_ && metronome_->running())
+        return metronome_->practice_rep();
     return player_ ? player_->practice_rep() : 0;
 }
 
@@ -559,6 +571,11 @@ int Ui::row_value(Row row) const {
         case kRowSkipStep:
             return settings_->skip_step_sec();
         case kRowMetroBpm:
+            // While the click is running the number shown is the tempo it is
+            // actually at, which is not the one the settings hold when practice mode
+            // is walking it up a bar at a time.
+            if (metronome_ && metronome_->running())
+                return metronome_->bpm();
             return settings_->metro_bpm();
         case kRowMetroBeats:
             return settings_->metro_beats();
@@ -806,8 +823,15 @@ void Ui::handle_key(const SDL_Event& e) {
             // stays where it is and only what is underneath it changes.  A number
             // being typed is what Tab does here instead, which is why the typing path
             // above answers Tab before this case is ever reached.
+            // The two bands take turns at the sound card, so whichever one is audible
+            // gives it up when the other is shown: a song is paused on the way into the
+            // tools and the click is stopped on the way out.  Nothing is ever sounding
+            // under something else, and a paused song keeps its place, so Space picks
+            // it back up after a Tab.
             if (show_tools_)
                 stop_metronome();  // the click does not follow the panel out of sight
+            else if (player_ && player_->is_playing())
+                player_->pause();
             show_tools_ = !show_tools_;
             // The bands recorded for the mouse belong to whatever drew them last, and
             // only the base just swapped: an open overlay keeps its own.
@@ -1277,14 +1301,31 @@ void Ui::draw_tools_panel() {
     const bool running = metronome_ && metronome_->running();
     const bool has_metro = metronome_ != nullptr;
 
+    // What the two rows say about themselves.  Practice mode makes the tempo row say
+    // something other than the range it covers - it is walking that range a bar at a
+    // time - so the hint beside the number and the line under START follow the switch.
+    // Both stay short on purpose: a panel a third of the window wide clips a long hint
+    // rather than shrinking the text.
+    const bool practising = practice_on_;
+    const int step_bpm = std::max(1, settings_->practice_step_pct());
+    const std::string bpm_hint = practising ? "+" + std::to_string(step_bpm) + " a bar"
+                                            : std::string("30 to 250");
+    const std::string footer_line = running
+                                        ? (practising ? "Practice bar " + std::to_string(metronome_->practice_rep()) +
+                                                           " at " + std::to_string(metronome_->bpm()) +
+                                                           " BPM, Space stops"
+                                                      : "Space or STOP stops it, Tab goes back to the waveform")
+                                        : (practising ? "Each bar adds " + std::to_string(step_bpm) + " BPM, or Space"
+                                                      : "Type a number or drag a bar, START or Space to run");
+
     struct Number {
         Row row;
         const char* label;
-        const char* hint;
+        std::string hint;
         int value;
     };
     const Number numbers[2] = {
-        {kRowMetroBpm, "BPM", "30 to 250", row_value(kRowMetroBpm)},
+        {kRowMetroBpm, "BPM", bpm_hint, row_value(kRowMetroBpm)},
         {kRowMetroBeats, "Beats in a bar", "1 to 13", row_value(kRowMetroBeats)},
     };
 
@@ -1309,9 +1350,7 @@ void Ui::draw_tools_panel() {
     int run_w = 0, run_h = 0;
     measure(run, run_w, run_h);
 
-    const char* footer_text = running ? "Space or STOP stops it, Tab goes back to the waveform"
-                                      : "Type a number or drag a bar, START or Space to run";
-    SDL_Texture* footer = text(font_, footer_text, rgb(120, 180, 255));
+    SDL_Texture* footer = text(font_, footer_line.c_str(), rgb(120, 180, 255));
     int footer_w = 0, footer_h = 0;
     measure(footer, footer_w, footer_h);
 
@@ -1409,7 +1448,7 @@ void Ui::draw_tools_panel() {
         SDL_Texture* label = text(font_bold_, n.label, rgb(90, 180, 255));
         SDL_Texture* value = text(font_bold_, number_text(n.row, n.value).c_str(),
                                   number_color(n.row));
-        SDL_Texture* hint = text(font_, n.hint, rgb(150, 150, 150));
+        SDL_Texture* hint = text(font_, n.hint.c_str(), rgb(150, 150, 150));
         int w = 0, h = line_h;
         if (label) {
             measure(label, w, h);
@@ -1570,6 +1609,11 @@ void Ui::start_metronome() {
         return;
     metronome_->set_bpm(settings_->metro_bpm());
     metronome_->set_beats(settings_->metro_beats());
+    // Practice mode is a state of the window rather than of the file, so the click
+    // practises on the same switch and with the same number: the tempo START runs at
+    // is where the ladder begins, and every bar that finishes adds the practice step
+    // to it, in BPM rather than in percent.
+    metronome_->set_practice(practice_on_, settings_->practice_step_pct());
     if (player_) {
         player_->pause();
         player_->pause_output();
@@ -1775,8 +1819,8 @@ void Ui::draw_help_overlay() {
         {"Ctrl + Shift + Up / Down", "Fine pitch (10 cents)"},
         {"I / O", "Mark the loop in / out points"},
         {"K / Backspace", "Clear the loop points"},
-        {"P", "Practice: +" + std::to_string(prac_step) + "% per rep, cap " +
-               std::to_string(prac_max) + "%"},
+        {"P", "Practice: +" + std::to_string(prac_step) + "% per rep (cap " +
+               std::to_string(prac_max) + "%), click +" + std::to_string(prac_step) + " BPM a bar"},
         {"Tab", "Show / hide the tools (the metronome)"},
         {"F1", "Toggle this help menu"},
         {"S / Esc", "Open / close the settings panel"},
@@ -1922,8 +1966,8 @@ void Ui::draw_settings_overlay() {
          toggle_color(settings_->remember_window())},
         {"Speed step %", number_text(kRowSpeedStep, settings_->speed_step_pct()),
          "percent per press", true, true, kRowSpeedStep, number_color(kRowSpeedStep)},
-        {"Practice step %", number_text(kRowPracticeStep, settings_->practice_step_pct()),
-         "percent per rep", true, true, kRowPracticeStep, number_color(kRowPracticeStep)},
+        {"Practice step", number_text(kRowPracticeStep, settings_->practice_step_pct()),
+         "% song, BPM click", true, true, kRowPracticeStep, number_color(kRowPracticeStep)},
         {"Practice max %", number_text(kRowPracticeMax, settings_->practice_max_pct()),
          "cap for practice", true, true, kRowPracticeMax, number_color(kRowPracticeMax)},
         {"Skip step (sec)", number_text(kRowSkipStep, settings_->skip_step_sec()),

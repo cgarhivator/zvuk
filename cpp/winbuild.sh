@@ -378,7 +378,9 @@ holds the window size and position, the last folder Load started in, and the
 settings panel (press S): three ON/OFF rows - save speed, save pitch, remember
 window - and four numbers: speed step, practice step, practice maximum and
 "skip step (sec)", the last one being how many whole seconds the left and right
-arrow keys move the playhead, 1 to 60, 1 by default.  A number written by hand into
+arrow keys move the playhead, 1 to 60, 1 by default.  Practice step is one row used
+two ways: a percent a repetition for a song, so many BPM a bar for the metronome's
+click.  A number written by hand into
 that file is clamped to the range the [+] and [-] buttons allow.
 
 Tools: the metronome
@@ -391,12 +393,20 @@ either one sets the other, and both numbers are kept in the settings file above 
 metro_bpm and metro_beats.
 
 The metronome makes its own click and runs even with no file loaded.  A click and a
-song are never audible together: START pauses the file and gives the sound card to
-the metronome, and stopping takes the card back with the file still paused where it
-was.  With the tools panel open Space is the START button's key - it runs the click,
-and presses again stops it - so the song is not what Space carries on from there: Tab
-back to the waveform and Space there does.  Tab, Load, and closing the window stop
-the click too.
+song are never audible together: Tab pauses a playing song on the way into the panel
+and stops the click on the way back, so neither band is ever sounding under the
+other, and START hands the sound card to the metronome, stopping taking it back with
+the song still paused where it was.  With the tools panel open Space is the START
+button's key - it runs the click, and presses again stops it - so Space is not what
+carries the song on: Tab back to the waveform and Space there does.
+Tab, Load, and closing the window stop the click too.
+
+With practice on (P, or the Practice button) the click walks a tempo of its own: the
+tempo START runs at is the first bar, every bar that finishes adds the Practice step
+as so many BPM, and it holds at 250 BPM, this metronome's fastest tempo.  STOP puts
+back the tempo the run started at, so a climb never changes what is saved, and naming
+a tempo while it walks - typing one, dragging its bar or tapping tempo - restarts the
+ladder from there.
 
 Keyboard
 --------
@@ -409,11 +419,13 @@ Up / Down arrow            the same three steps, on the arrow keys instead
 0                          speed 1.00x, pitch 0
 R                          reset: to the loop-in point if one is set, else to the start
 L                          load another file
-P                          practice mode
+P                          practice mode: a song speeds up a percent a repetition,
+                           the click so many BPM a bar
 I / O                      loop in / out, K or Backspace clears them
 PageUp / PageDown          window size, mouse wheel zooms the timeline
 Tab                        swap the waveform for the tools panel (the metronome),
-                           and back again
+                           and back again - a playing song pauses on the way in, the
+                           click stops on the way back
 F1                         help list
 S                          settings panel
 W                          remember the window position and size, on / off
