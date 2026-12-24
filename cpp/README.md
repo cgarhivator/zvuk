@@ -519,7 +519,7 @@ including the details that used to differ between builds.
 
 | Key / mouse | Action |
 |---|---|
-| `Space` | Play / pause — with the tools band open, it stops the metronome instead |
+| `Space` | Play / pause — in the tools band it is START/STOP instead: it starts the metronome, and stops it again |
 | `Left click` | Seek to that position |
 | `Left` / `Right` arrow | Skip back / forward by whole seconds — 1 s by default, `1`–`60` in the settings panel (**Skip step (sec)**) |
 | `L` | Load a different file (the same dialog as the **Load** button) |
@@ -637,7 +637,7 @@ showing stays showing.
 | **Tap tempo** | — | sets the tempo from the rate of the clicks instead |
 | **Beats in a bar** bar and box | 1–13 | the meter.  The first beat of every bar is accented |
 | **START** / **STOP** | — | runs the click, and stops it |
-| `Space` | — | stops the click and leaves the band open |
+| `Space` | — | the same key as that button: it runs the click, and stops it again.  Over the waveform it is still play / pause |
 
 A bar and its box are one value drawn twice, not two controls that have to be kept in
 step: the knob, the filled part of the bar and the digits in the box are each read from
@@ -660,10 +660,12 @@ meter while it runs does not stutter or drop a beat.
 the sound card to the metronome (`Player::pause_output()`, which closes the player's
 device and makes its `consume()` answer silence); stopping hands the card back
 (`resume_output()`) and leaves the song paused where it was, because taking the card
-back opens the gate rather than starting a run — the next `Space` continues from that
-position.  `Tab` away, `L` / the **Load** button, and quitting all stop the click; the
-last two do not open the player's device again, since nothing is about to play.  Only
-`Space` leaves the band open with the song still paused where the click interrupted it.
+back opens the gate rather than starting a run.  With the tools band open `Space` is the
+button's key, so it is not what continues the song: `Tab` back to the waveform and `Space`
+there continues from that position.  `Tab` away, `L` / the **Load** button, and quitting
+all stop the click; the last two do not open the player's device again, since nothing is
+about to play.  Only `Space` leaves the band open with the song still paused where the
+click interrupted it.
 
 **Tap tempo** reads a rate rather than the gap between two clicks, so it does not care
 how fast the hand is: taps older than two and a half seconds are dropped, the remaining

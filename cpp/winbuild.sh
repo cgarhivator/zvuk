@@ -393,13 +393,16 @@ metro_bpm and metro_beats.
 The metronome makes its own click and runs even with no file loaded.  A click and a
 song are never audible together: START pauses the file and gives the sound card to
 the metronome, and stopping takes the card back with the file still paused where it
-was - press Space again to carry on from there.  Space stops the click and leaves the
-panel open; Tab, Load, and closing the window stop it too.
+was.  With the tools panel open Space is the START button's key - it runs the click,
+and presses again stops it - so the song is not what Space carries on from there: Tab
+back to the waveform and Space there does.  Tab, Load, and closing the window stop
+the click too.
 
 Keyboard
 --------
 
-Space                      play / pause; with the tools panel open, stops the click
+Space                      play / pause; with the tools panel open it is the
+                           START button instead - it runs and stops the click
 Left / Right arrow         skip back / forward by the "skip step (sec)" setting
 + / -                      speed up / down (Ctrl for pitch, Ctrl+Shift fine)
 Up / Down arrow            the same three steps, on the arrow keys instead

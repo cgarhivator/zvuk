@@ -848,11 +848,15 @@ void Ui::handle_key(const SDL_Event& e) {
             toggle_remember_window();
             break;
         case SDLK_SPACE:
-            // The same key for whichever of the two is sounding: the click stops and
-            // stays on screen - the panel it is running in is not put away by it -
-            // otherwise Space is the file's play/pause as ever.
-            if (metronome_running())
-                stop_metronome();
+            // Space means the same thing as the button in the band it is pressed in:
+            // START in the tools band, play/pause over the waveform.  So with the tools
+            // open it runs and stops the click - it does not touch a file even with one
+            // loaded, and the click keeps its place on screen rather than being put
+            // away with the panel.  A click left running while the band is closed still
+            // stops here, which is the only way to stop it from the keyboard off that
+            // band - Tab stops it too, on its way out.
+            if (show_tools_ || metronome_running())
+                toggle_metronome();
             else if (player_)
                 player_->toggle_play();
             break;
@@ -1305,8 +1309,8 @@ void Ui::draw_tools_panel() {
     int run_w = 0, run_h = 0;
     measure(run, run_w, run_h);
 
-    const char* footer_text = running ? "Space stops it, Tab goes back to the waveform"
-                                      : "Type a number or drag a bar, START to run";
+    const char* footer_text = running ? "Space or STOP stops it, Tab goes back to the waveform"
+                                      : "Type a number or drag a bar, START or Space to run";
     SDL_Texture* footer = text(font_, footer_text, rgb(120, 180, 255));
     int footer_w = 0, footer_h = 0;
     measure(footer, footer_w, footer_h);
@@ -1752,7 +1756,7 @@ void Ui::draw_help_overlay() {
     const int skip_sec = settings_ ? settings_->skip_step_sec()
                                    : Settings::kDefaultSkipStepSec;
     const Shortcut shortcuts[] = {
-        {"SPACE", "Play / Pause"},
+        {"SPACE", "Play / Pause; in the tools band it starts / stops the metronome"},
         {"L", "Load a different file (or the Load button)"},
         {"PageUp / PageDown", "Resize window scale +/- 5%"},
         {"Left Click", "Seek to position"},

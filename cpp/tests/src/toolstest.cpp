@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
 // Headless test for the tools panel Tab puts where the waveform is: its layout,
 // the two numbers it holds (typed, stepped, dragged), the tap tempo button, and
-// the click that runs from it - including the two things that make it usable at
-// all: it runs with no file loaded, and a file and the click are never sounding
-// at the same time.
+// the click that runs from it - Space being that button's key while the band is
+// open - including the two things that make it usable at all: it runs with no file
+// loaded, and a file and the click are never sounding at the same time.
 //
 // Like every other harness here nothing makes a sound: the Metronome is built
 // with no_audio, so it opens no output device, and the Player is built with
@@ -470,6 +470,16 @@ static void test_no_file(Ui& ui, Metronome& metro) {
     push_key(SDLK_SPACE);
     ui.run(0.1);
     check("Space stops it there too", !metro.running());
+
+    // With the band open Space is the START button's key rather than play/pause, which
+    // is the only way to start the click from the keyboard at all.
+    push_key(SDLK_SPACE);
+    ui.run(0.1);
+    check("Space runs it too, with nothing loaded", metro.running());
+    push_key(SDLK_SPACE);
+    ui.run(0.1);
+    check("  and Space again stops it", !metro.running());
+    check("  a run started from the keyboard stops from the keyboard too", !metro.running());
 }
 
 static void test_with_file(const std::string& data) {
@@ -533,23 +543,36 @@ static void test_with_file(const std::string& data) {
     check("  without starting the file playing", !player->is_playing());
     check("  and keeps the panel open", ui.tools_open());
 
+    // ...and Space on that band is still the button, not play/pause: the song stays
+    // where the click left it and the click runs again in its place.
+    push_key(SDLK_SPACE);
+    ui.run(0.1);
+    check("Space on the band runs the click rather than the file",
+          metro.running() && !player->is_playing());
+    check("  the card goes back to the metronome", player->output_paused());
+    push_key(SDLK_SPACE);
+    ui.run(0.1);
+    check("  and stops again", !metro.running() && !player->is_playing());
+
     // The click does not follow the panel out of sight.
-    push_key(SDLK_SPACE);  // the file playing again
-    ui.run(0.2);
-    check("the file plays again", player->is_playing());
     click(3);
     check("and the click starts again", metro.running());
+    check("  the file is still paused under it", !player->is_playing());
     push_key(SDLK_TAB);
     ui.run(0.2);
     check("Tab takes the waveform back", !ui.tools_open());
     check("  and stops the click on the way", !metro.running());
     check("  the file was left paused rather than resumed", !player->is_playing());
+    push_key(SDLK_SPACE);  // Space is play/pause again over the waveform
+    ui.run(0.2);
+    check("the file plays again only once the waveform is back", player->is_playing());
 
     // A file being opened takes the sound card, so the click is put away first.
-    push_key(SDLK_TAB);
+    push_key(SDLK_TAB);  // the band again, with the file now playing
     ui.run(0.2);
     click(3);
     check("the click is running before a file is opened", metro.running());
+    check("  over a file that was playing when it started", player && !player->is_playing());
     check("opening another file answers", ui.open_file(data, error));
     check("  and stops the click", !metro.running());
     check("  the new file has the output", !player->output_paused());
