@@ -223,6 +223,10 @@ void Ui::set_player(Player* player) {
         player_->set_practice(practice_on_, settings_->practice_step_pct(),
                               settings_->practice_max_pct());
     cancel_edit();
+    // A measured tempo belongs to the file it was measured from, so another file gets
+    // the hint line back rather than a number that came out of the one before it.
+    song_bpm_ = TempoGuess{};
+    song_bpm_was_ = 0;
     SDL_SetWindowTitle(window_, window_title().c_str());
 }
 
@@ -910,6 +914,14 @@ void Ui::handle_key(const SDL_Event& e) {
             // Practice mode.  The same switch as the button in the bottom panel.
             toggle_practice();
             break;
+        case SDLK_b:
+            // 'Get song BPM', the button to the right of START.  It means what the button
+            // means and only while that band is what is showing, exactly as Space means
+            // START there: it reads a tempo out of the loaded file and sets the number,
+            // and it never starts the click.
+            if (show_tools_)
+                measure_song_bpm();
+            break;
         case SDLK_r:
             if (player_)
                 player_->reset_position();
@@ -1349,10 +1361,41 @@ void Ui::draw_tools_panel() {
                                        : rgb(70, 90, 130));
     int run_w = 0, run_h = 0;
     measure(run, run_w, run_h);
+    // 'Get song BPM' to the right of START.  It reads a tempo out of the loaded file and
+    // sets the number the click runs at, so what it needs is a file rather than a sound
+    // card, and it is dimmed while there is no file to read.
+    const bool has_file = file_duration() > 0.0;
+    SDL_Texture* detect = text(font_bold_, "Get song BPM",
+                               has_file ? rgb(120, 180, 255) : rgb(70, 90, 130));
+    int detect_w = 0, detect_h = 0;
+    measure(detect, detect_w, detect_h);
 
     SDL_Texture* footer = text(font_, footer_line.c_str(), rgb(120, 180, 255));
     int footer_w = 0, footer_h = 0;
     measure(footer, footer_w, footer_h);
+
+    // The reading said back after the fact: the tempo it measured, the tempo it took the
+    // place of, and - where the striking genuinely has two grains - the half or double it
+    // did not keep because it was not the tempo already running.  A file that had nothing
+    // to say says so, which is the same answer the button gave by leaving the number alone.
+    std::string bpm_line;
+    if (file_duration() <= 0.0)
+        bpm_line = "Get song BPM reads the loaded song";
+    else if (song_bpm_.frames <= 0)
+        bpm_line = "Get song BPM, or B";
+    else if (song_bpm_.bpm <= 0.0)
+        bpm_line = "no beat found";
+    else {
+        char bpm[16];
+        std::snprintf(bpm, sizeof(bpm), "%.1f", song_bpm_.bpm);
+        bpm_line = std::string("Song suggests ") + bpm + " BPM";
+        if (!song_bpm_.alternate.empty())
+            bpm_line += " (or " + song_bpm_.alternate + ")";
+        bpm_line += ", was " + std::to_string(song_bpm_was_);
+    }
+    SDL_Texture* bpm_text = text(font_, bpm_line.c_str(), rgb(150, 150, 150));
+    int bpm_w = 0, bpm_h = 0;
+    measure(bpm_text, bpm_w, bpm_h);
 
     // The panel's rhythm, and the width each column needs.  The bars take whatever the
     // panel has left over, so the panel is as tall as its own texts ask for.
@@ -1390,10 +1433,11 @@ void Ui::draw_tools_panel() {
     const int controls_w = 2 * step_w + step_gap;
 
     const int tap_band_h = std::max(bar_h, tap_h + 2 * button_pad_y);
-    const int run_band_h = run_h + 2 * button_pad_y;
+    const int run_band_h = std::max(run_h, detect_h) + 2 * button_pad_y;
+    const int bpm_line_h = bpm_h > 0 ? 4 + bpm_h : 0;
     const int natural_h = title_y + title_h + group_gap + group_h + block_gap +
                           2 * (line_h + bar_gap + tap_band_h + block_gap) + run_gap + run_band_h +
-                          footer_gap + footer_h + title_y;
+                          footer_gap + footer_h + bpm_line_h + title_y;
 
     int box_w = width_ / 3;  // the middle third the panel was asked for
     if (box_w < 380)
@@ -1551,10 +1595,20 @@ void Ui::draw_tools_panel() {
         y += tap_band_h + bar_gap + block_gap;
     }
 
-    // START / STOP, centred under the bars.
+    // START / STOP and 'Get song BPM' on one row under the bars: START keeps the width and
+    // the place it had, the measuring button sits to its right, and the pair is centred as
+    // a unit when the panel is wide enough for both at their own widths.  Neither button
+    // dims with the other's business: START dims with no sound card to run the click on,
+    // the measuring button with no file to read a tempo out of.
+    int buttons_bottom = y - block_gap + run_gap;
     if (run_w > 0) {
+        const int band_gap = 12;
         const int btn_w = std::min(run_w + 2 * button_pad_x, content_w);
-        SDL_Rect btn{box_x + (box_w - btn_w) / 2, y - block_gap + run_gap, btn_w, run_band_h};
+        const int pair_w = std::min(btn_w + band_gap + detect_w + 2 * button_pad_x, content_w);
+        const int detect_band_w = std::max(1, pair_w - btn_w - band_gap);
+        const int band_x = box_x + (box_w - pair_w) / 2;
+        SDL_Rect btn{band_x, y - block_gap + run_gap, btn_w, run_band_h};
+        SDL_Rect detect_btn{btn.x + btn_w + band_gap, btn.y, detect_band_w, run_band_h};
         const SDL_Color btn_fill = running ? rgb(90, 40, 40) : rgb(34, 60, 46);
         const SDL_Color btn_edge = running ? rgb(200, 90, 90) : rgb(90, 200, 150);
         if (!has_metro) {
@@ -1586,6 +1640,28 @@ void Ui::draw_tools_panel() {
             SDL_RenderCopy(renderer_, run, &src, &dst);
         }
         hit_rows_.push_back({btn, kRowMetroRun});
+        SDL_SetRenderDrawColor(renderer_, has_file ? 34 : 28, has_file ? 42 : 30,
+                               has_file ? 60 : 36, 255);
+        SDL_RenderFillRect(renderer_, &detect_btn);
+        const SDL_Color detect_edge = has_file ? rgb(90, 130, 200) : rgb(60, 66, 80);
+        SDL_SetRenderDrawColor(renderer_, detect_edge.r, detect_edge.g, detect_edge.b, 255);
+        SDL_Rect detect_border[4] = {
+            {detect_btn.x, detect_btn.y, detect_btn.w, 1},
+            {detect_btn.x, detect_btn.y + detect_btn.h - 1, detect_btn.w, 1},
+            {detect_btn.x, detect_btn.y, 1, detect_btn.h},
+            {detect_btn.x + detect_btn.w - 1, detect_btn.y, 1, detect_btn.h},
+        };
+        for (const SDL_Rect& r : detect_border)
+            SDL_RenderFillRect(renderer_, &r);
+        if (detect) {
+            const int room = std::min(detect_w, detect_btn.w - 2);
+            SDL_Rect src{0, 0, std::max(1, room), detect_h};
+            SDL_Rect dst{detect_btn.x + (detect_btn.w - room) / 2, detect_btn.y + button_pad_y,
+                         std::max(1, room), detect_h};
+            SDL_RenderCopy(renderer_, detect, &src, &dst);  // clipped, never scaled
+        }
+        hit_rows_.push_back({detect_btn, kRowMetroDetect});
+        buttons_bottom = btn.y + run_band_h;
     }
 
     if (footer && footer_h > 0) {
@@ -1597,6 +1673,48 @@ void Ui::draw_tools_panel() {
             SDL_RenderCopy(renderer_, footer, &src, &dst);  // clipped, never scaled
         }
     }
+    // The reading line above the footer line.  Where the panel is squeezed shorter than
+    // both lines need, it is the reading that goes un-drawn rather than the buttons being
+    // covered by it.
+    if (bpm_text && bpm_h > 0) {
+        const int room = std::min(bpm_w, box_w - 2 * pad_x);
+        const int line_y = box_y + box_h - footer_h - footer_gap - 4 - bpm_h;
+        if (room > 0 && line_y > buttons_bottom) {
+            SDL_Rect src{0, 0, room, bpm_h};
+            SDL_Rect dst{box_x + (box_w - room) / 2, line_y, room, bpm_h};
+            SDL_RenderCopy(renderer_, bpm_text, &src, &dst);  // clipped, never scaled
+        }
+    }
+}
+
+// 'Get song BPM': read a tempo out of the loaded file and set the click's number to it.
+// The loop marked over the waveform is the part the user means to practise, so where both
+// its ends are marked it is the part that gets read; otherwise the reading starts where the
+// file does.  Setting the number is the whole of the answer: the click is not started here,
+// and a window that has nothing to say leaves the tempo exactly where it was.
+void Ui::measure_song_bpm() {
+    song_bpm_was_ = settings_->metro_bpm();
+    if (!player_ || player_->duration() <= 0.0) {
+        song_bpm_ = TempoGuess{};  // the button is dimmed for a reason: nothing to read
+        return;
+    }
+    long first = 0;
+    long last = player_->total_frames();
+    if (player_->loop_start() && player_->loop_end()) {
+        first = static_cast<long>(*player_->loop_start() * player_->sample_rate());
+        last = static_cast<long>(*player_->loop_end() * player_->sample_rate());
+        if (last <= first)
+            last = player_->total_frames();  // a loop marked backwards is no window at all
+    }
+    // The file's own one-channel view is what gets read: a stereo file is averaged down to
+    // one channel for the waveform anyway, and the detector wants one channel.
+    song_bpm_ = estimate_bpm(player_->waveform_ref(), player_->sample_rate(), first, last,
+                             settings_->metro_bpm());
+    if (song_bpm_.bpm <= 0.0)
+        return;  // nothing measured, so nothing about the metronome changes
+    // The tempo row's own setter: it clamps to the range the row covers, saves the number,
+    // and moves a click that is already running from the beat after the one playing now.
+    set_row_value(kRowMetroBpm, static_cast<int>(std::lround(song_bpm_.bpm)));
 }
 
 // Starting and stopping the click.  What has to be arranged is the sound card, not
@@ -1822,6 +1940,7 @@ void Ui::draw_help_overlay() {
         {"P", "Practice: +" + std::to_string(prac_step) + "% per rep (cap " +
                std::to_string(prac_max) + "%), click +" + std::to_string(prac_step) + " BPM a bar"},
         {"Tab", "Show / hide the tools (the metronome)"},
+        {"B", "Get song BPM: read the loaded waveform's tempo into the metronome"},
         {"F1", "Toggle this help menu"},
         {"S / Esc", "Open / close the settings panel"},
         {"W", "Remember window position and size, on / off"},
@@ -2307,6 +2426,10 @@ void Ui::handle_left_click(int x, int y) {
                 case kRowMetroRun:
                     commit_edit();
                     toggle_metronome();
+                    return;
+                case kRowMetroDetect:
+                    commit_edit();
+                    measure_song_bpm();
                     return;
                 default:
                     return;  // a settings row should not be reachable down here

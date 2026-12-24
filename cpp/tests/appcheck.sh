@@ -9,6 +9,8 @@
 # keeps the real ~/.config out of it, and --dump-frame compares what the window
 # shows between the two ways of opening the same file - its header also carries the
 # window's size, which is how the "Remember window" checks read it back.
+# --show-tools opens the tools band without a key press, which is how the band gets
+# drawn by this executable rather than by a harness that builds the Ui itself.
 #
 #   sh tests/appcheck.sh      needs cpp/build/zvuk (tests/run.sh builds it)
 set -e
@@ -199,6 +201,27 @@ ask cancel "" 1 "$DATA/test.wav" --no-audio --settings-path "$STORE" --autoexit 
 same "  the window is the one the file was already showing" \
     "$TMP/app/arg.bmp" "$TMP/app/cancel.bmp"
 in_store "  the remembered folder is the one the open file gave it" "\"last_dir\": \"$DATA\""
+
+echo "--- the tools band, drawn by the executable itself"
+# --show-tools is Tab pressed before the first frame: the band is what the window shows,
+# with a file under it and with none.  What the band is *for* - the tempo it reads out of
+# a song - is what t_toolstest checks, where the button can actually be pressed; what this
+# check has to say is that the shipped executable draws the band at all, both ways.
+app tools_band "$DATA/test.wav" --no-audio --settings-path "$STORE" --show-tools \
+    --autoexit 0.4 --dump-frame "$TMP/app/tools.bmp"
+app tools_empty --no-audio --settings-path "$STORE" --show-tools \
+    --autoexit 0.4 --dump-frame "$TMP/app/tools-empty.bmp"
+[ -f "$TMP/app/tools.bmp" ] && [ -f "$TMP/app/tools-empty.bmp" ] &&
+    ok "the band opens over a file and over an empty window" ||
+    fail "the band opens over a file and over an empty window" "no frame dump"
+differs "  the band is not the waveform it replaces" \
+    "$TMP/app/tools.bmp" "$TMP/app/arg.bmp"
+differs "  a band with no file in it is not a band with one" \
+    "$TMP/app/tools.bmp" "$TMP/app/tools-empty.bmp"
+app tools_again "$DATA/test.wav" --no-audio --settings-path "$STORE" --show-tools \
+    --autoexit 0.4 --dump-frame "$TMP/app/tools2.bmp"
+same "  the same session draws the same band twice" \
+    "$TMP/app/tools.bmp" "$TMP/app/tools2.bmp"
 
 echo "--- the window size, and remembering where it was"
 G="$TMP/app/geometry"

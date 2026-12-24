@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
     bool dump_settings = false;  // hidden testing flag: --dump-settings <path.bmp>
     std::string settings_path;   // hidden testing flag: --settings-path <path>
     bool open_dialog = false;    // hidden testing flag: --open-dialog
+    bool show_tools = false;     // hidden testing flag: --show-tools
     bool no_audio = false;
     double autoexit = 0.0;  // hidden testing flag: --autoexit <seconds>
 
@@ -65,6 +66,8 @@ int main(int argc, char** argv) {
             settings_path = args[++i];
         } else if (args[i] == "--open-dialog") {
             open_dialog = true;
+        } else if (args[i] == "--show-tools") {
+            show_tools = true;
         } else if (path.empty()) {
             path = args[i];
         }
@@ -164,6 +167,8 @@ int main(int argc, char** argv) {
         ui->set_metronome(&metronome);
         if (open_dialog)
             ui->request_open_file();  // what the "Load" button does
+        if (show_tools)
+            ui->set_tools_visible(true);  // the band Tab opens, opened without a key press
         return ui->run(autoexit, dump_path, dump_help, dump_settings);
     } catch (const std::exception& ex) {
         std::fprintf(stderr, "Error: %s\n", ex.what());

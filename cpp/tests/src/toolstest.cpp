@@ -3,9 +3,10 @@
 // Headless test for the tools panel Tab puts where the waveform is: its layout,
 // the two numbers it holds (typed, stepped, dragged), the tap tempo button, the
 // click that runs from it - Space being that button's key while the band is open -
-// and the practice ramp the click climbs a bar at a time, including the three things
-// that make it usable at all: it runs with no file loaded, a file gives up playing on
-// the way into the band, and a file and the click are never sounding at the same time.
+// the tempo it reads out of a loaded song - 'Get song BPM' beside START, B being its
+// key - and the practice ramp the click climbs a bar at a time, including the three
+// things that make it usable at all: it runs with no file loaded, a file gives up
+// playing on the way into the band, and a file and the click are never sounding together.
 //
 // Like every other harness here nothing makes a sound: the Metronome is built
 // with no_audio, so it opens no output device, and the Player is built with
@@ -113,6 +114,60 @@ static SDL_Rect center_of(const SDL_Rect& r) {
 
 static void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
+// ------------------------------------------------------------------- a song to read a tempo
+// The same synthesised drum kit bpmtest.cpp measures the detector against, handed to the
+// Player as decoded audio rather than as another file in the repository: bpmtest.cpp is
+// where the detector's answers are checked, and what this harness has to check is what
+// the button does with one of those answers.  The same seed per hit, so the same kit
+// every run.
+constexpr int kKitRate = 44100;
+
+void strike(std::vector<float>& buf, double at, double freq, double decay, double amp, bool noise,
+            unsigned seed) {
+    if (at < 0.0) at = 0.0;
+    const size_t start = static_cast<size_t>(at * kKitRate);
+    if (start >= buf.size()) return;
+    const size_t len = static_cast<size_t>(decay * 4.0 * kKitRate);
+    double phase = 0.0;
+    for (size_t i = 0; i < len && start + i < buf.size(); ++i) {
+        const double t = static_cast<double>(i) / kKitRate;
+        double v = 0.0;
+        if (noise) {
+            seed = seed * 1664525u + 1013904223u;
+            v = static_cast<double>(seed >> 8) / 8388608.0 - 1.0;
+        } else {
+            phase += 2.0 * 3.14159265358979 * freq / kKitRate;
+            v = std::sin(phase);
+        }
+        buf[start + i] += static_cast<float>(amp * std::exp(-t / decay) * v);
+    }
+}
+
+// One bar of drums repeated for 'seconds', 'pattern' read in 'parts' equal slices with
+// 1 kick, 2 snare, 4 hat, peak brought to what a decoded file would have been brought to.
+std::vector<float> kit(double bpm, double seconds, int beats, int parts, const int* pattern) {
+    std::vector<float> buf(static_cast<size_t>(seconds * kKitRate), 0.0f);
+    const double bar = 60.0 * beats / bpm;
+    unsigned seed = 1234567u;
+    for (double base = 0.0; base < seconds; base += bar) {
+        for (int p = 0; p < parts; ++p) {
+            const double at = base + bar * p / parts;
+            const int mask = pattern[p];
+            if (mask & 1) strike(buf, at, 55.0, 0.09, 0.85, false, seed);
+            if (mask & 2) strike(buf, at, 200.0, 0.06, 0.5, true, seed);
+            if (mask & 4) strike(buf, at, 9000.0, 0.02, 0.14, true, seed);
+            seed = seed * 1664525u + 1013904223u;
+        }
+    }
+    double peak = 0.0;
+    for (float v : buf)
+        peak = std::max(peak, std::fabs(static_cast<double>(v)));
+    if (peak > 0.0)
+        for (float& v : buf)
+            v = static_cast<float>(v * (0.891 / peak));  // -1 dBFS, as load_audio leaves it
+    return buf;
+}
+
 // Finds the [-] or [+] box belonging to a tools row, as draw_tools_panel() laid it
 // out.  Returned by value: the accessors hand back a fresh vector, and a pointer into
 // it would be gone before the click using it ever happened.  A zero-width rect means
@@ -150,7 +205,8 @@ static void test_panel(Ui& ui) {
     check("Tab shows the tools", ui.tools_open());
 
     const std::vector<SDL_Rect> rows = ui.tool_rows();
-    check("both numbers, the tap button and START are clickable", rows.size() == 4);
+    check("both numbers, the tap button, START and Get song BPM are clickable",
+          rows.size() == 5);
     const std::vector<Ui::Slider> sliders = ui.tool_sliders();
     check("both numbers have a slider of their own", sliders.size() == 2);
     check("the tempo slider spans 30 to 250",
@@ -190,6 +246,13 @@ static void test_panel(Ui& ui) {
                     return false;
         return true;
     }());
+
+    // 'Get song BPM' is not a row of its own: it shares START's row, sits to the right of
+    // it, and is as high as it is.  The pair is what gets centred, so START keeps its own
+    // width rather than being shrunk to make room.
+    check("Get song BPM shares START's row, to its right",
+          rows[4].y == rows[3].y && rows[4].h == rows[3].h &&
+          rows[4].x >= rows[3].x + rows[3].w && rows[4].w > 60);
 
     // The bottom panel is part of the window, not of the band Tab swaps: Load,
     // Practice and Settings keep their place and keep answering the mouse.
@@ -475,6 +538,16 @@ static void test_no_file(Ui& ui, Metronome& metro) {
 
     // With the band open Space is the START button's key rather than play/pause, which
     // is the only way to start the click from the keyboard at all.
+    // 'Get song BPM' with nothing loaded is dim for a reason: it has no waveform to read,
+    // so it leaves the tempo where it is and it certainly does not start the click.
+    const int tempo_before = ui.metro_bpm();
+    push_click(center_of(tool_bands(ui)[4]).x, center_of(tool_bands(ui)[4]).y);
+    ui.run(0.1);
+    check("Get song BPM does nothing with no file", ui.metro_bpm() == tempo_before);
+    push_key(SDLK_b);
+    ui.run(0.1);
+    check("  and neither does B", ui.metro_bpm() == tempo_before && !metro.running());
+
     push_key(SDLK_SPACE);
     ui.run(0.1);
     check("Space runs it too, with nothing loaded", metro.running());
@@ -679,6 +752,123 @@ static void test_with_file(const std::string& data) {
     check("  the new file has the output", !player->output_paused());
 }
 
+// ---------------------------------------------------------------- reading a tempo from a song
+// The button beside START, and B as its key: one drum kit synthesised at a known tempo is
+// opened as though it had come off a disk, and the answer is what it does to the number the
+// click runs at - nothing else.  The numbers these checks hold are the ones bpmtest.cpp
+// measures the detector against: the kit at 128 BPM reads 127.9 whatever the click was
+// running at, and the kit at 96 BPM reads 96.2 or 192.0 according to the tempo already set.
+static void test_song_bpm(const std::string& data) {
+    std::printf("\nReading a tempo out of the song\n");
+
+    const std::string path = tmp("-bpm.json");
+    const std::string kit_path = tmp("-kit.wav");  // never written: the loader makes the audio
+    Settings settings(path);
+    std::shared_ptr<Player> player;
+    AudioData loaded;
+
+    // What the loader builds for `kit_path`, so one harness can open either a real file or
+    // a kit at a tempo the checks know.
+    double synth_bpm = 128.0;
+    auto loader = [&](const std::string& p, std::string& error) -> Player* {
+        AudioData decoded;
+        if (p == kit_path) {
+            static const int bar8[8] = {1 | 4, 4, 2 | 4, 4, 1 | 4, 4, 2 | 4, 4};
+            decoded.samples = kit(synth_bpm, 12.0, 4, 8, bar8);
+            decoded.sample_rate = kKitRate;
+            decoded.channels = 1;
+        } else {
+            try {
+                decoded = load_audio(p);
+            } catch (const std::exception& ex) {
+                error = ex.what();
+                return nullptr;  // the file already showing is left alone
+            }
+        }
+        player.reset();  // first: the old player holds a reference to `loaded`
+        loaded = std::move(decoded);
+        player.reset(new Player(loaded, /*no_audio=*/true));
+        error.clear();
+        return player.get();
+    };
+
+    Metronome metro(kMetroSampleRate, /*no_audio=*/true);
+    Ui ui(settings, "reading harness");
+    ui.set_metronome(&metro);
+    ui.set_loader(loader);
+
+    auto open_kit = [&](double bpm) {
+        synth_bpm = bpm;
+        std::string error;
+        const bool opened = ui.open_file(kit_path, error);
+        if (opened)
+            player->attach_settings(&settings, Settings::key_for(kit_path));
+        if (!ui.tools_open()) {
+            push_key(SDLK_TAB);
+            ui.run(0.2);
+        }
+        ui.run(0.2);
+        return opened;
+    };
+    auto read_it = [&] {
+        const SDL_Rect c = center_of(tool_bands(ui)[4]);
+        push_click(c.x, c.y);
+        ui.run(0.3);  // the reading itself is done in the click, but the panel redraws too
+    };
+
+    check("a kit is open for this part", open_kit(128.0));
+
+    // The tempo it writes is the kit's own, and it is the only thing it writes: no click
+    // starts, the file is left as it was, and the panel stays open.
+    settings.set_metro_bpm(100);
+    ui.run(0.2);
+    read_it();
+    check_num("Get song BPM sets the tempo the kit is keeping", settings.metro_bpm(), 128);
+    check("  without starting the click", !metro.running());
+    check("  and without touching the file", !player->is_playing());
+    check("  the panel is still the band it was", ui.tools_open());
+    check("  and the reading is the one said back",
+          ui.song_bpm().bpm > 127.0 && ui.song_bpm().bpm < 129.0);
+
+    // The half or double question, answered by the tempo that was already running: the kit
+    // at 96 BPM strikes twice a beat, so 96 and 192 both explain the striking, and at 190
+    // BPM already set the reading says 192.  B is the same button.
+    check("the kit is replaced by one at 96 BPM", open_kit(96.0));
+    settings.set_metro_bpm(190);
+    ui.run(0.2);
+    push_key(SDLK_b);
+    ui.run(0.3);
+    check_num("B reads it too, at the tempo the click was set to", settings.metro_bpm(), 192);
+    settings.set_metro_bpm(100);
+    ui.run(0.2);
+    read_it();
+    check_num("  and at a lower one it reads the other grain", settings.metro_bpm(), 96);
+
+    // A song with no beat in it is no answer: the number stays exactly where it was.
+    settings.set_metro_bpm(111);
+    std::string error;
+    check("a fixture with no beat in it opens", ui.open_file(data, error));
+    if (!ui.tools_open()) {
+        push_key(SDLK_TAB);
+        ui.run(0.2);
+    }
+    ui.run(0.2);
+    read_it();
+    check("a song with no beat in it leaves the tempo alone", settings.metro_bpm() == 111);
+    check("  the reading says so rather than guessing", ui.song_bpm().bpm <= 0.0);
+
+    // What was read belongs to the file it was read out of: opening another one puts the
+    // band's own hint line back, while the tempo the previous file set stays - it is a
+    // number of the metronome, saved, not something the file still holds.
+    check("the kit opens again over that fixture", open_kit(128.0));
+    check("  the reading of the fixture is gone", ui.song_bpm().frames <= 0);
+    check("  and the tempo it left behind is still the tempo", settings.metro_bpm() == 111);
+
+    // The reading belongs to the row it sets: nothing was started, so nothing has to be
+    // put away when the harness lets go of the window.
+    check("nothing was started on the way", !metro.running());
+}
+
 int main(int argc, char** argv) {
     (void)argc;
     load_audio(argv[1]);  // the fixture has to decode, as it does in every other harness
@@ -700,6 +890,7 @@ int main(int argc, char** argv) {
 
     check("the window closing stops the click", !metro.running());
     test_with_file(argv[1]);
+    test_song_bpm(argv[1]);
 
     std::printf("%s\n", failures ? "FAILURES" : "all tools checks passed");
     return failures ? 1 : 0;

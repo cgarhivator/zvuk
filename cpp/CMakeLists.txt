@@ -152,6 +152,7 @@ add_executable(${APP_TARGET}
     src/stretcher.cpp
     src/player.cpp
     src/metronome.cpp
+    src/tempo.cpp
     src/settings.cpp
     src/filepicker.cpp
     src/appicon.cpp

@@ -17,6 +17,7 @@
 #include "metronome.h"
 #include "player.h"
 #include "settings.h"
+#include "tempo.h"
 #include "waveform.h"
 
 // The strip at the bottom of the window: five lines of readouts on the left, the
@@ -151,11 +152,13 @@ public:
         kRowReset,
         // The tools panel's own rows, which the settings rows above them have
         // nothing to do with: the two numbers the metronome runs at, the tap tempo
-        // button, and the button that starts or stops it.
+        // button, the button that starts or stops it, and the button that measures a
+        // tempo out of the loaded file.
         kRowMetroBpm,
         kRowMetroBeats,
         kRowMetroTap,
         kRowMetroRun,
+        kRowMetroDetect,
     };
     bool settings_open() const { return show_settings_; }
     bool help_open() const { return show_help_; }
@@ -163,6 +166,9 @@ public:
     // is the tools panel that takes its place (Tab).  The help and settings overlays
     // are not part of this: they sit on top of whichever base is showing.
     bool tools_open() const { return show_tools_; }
+    // Opens the band without a Tab press: what the hidden --show-tools flag exists for,
+    // so a frame dump can show the band in the packaged executable itself.
+    void set_tools_visible(bool on) { show_tools_ = on; }
     // The metronome the tools panel runs.  It belongs to the window rather than to
     // the file, so the caller owns it and hands it in, exactly as the Player is
     // handed in: without one the panel still draws its numbers, but starting it
@@ -171,6 +177,9 @@ public:
     bool metronome_running() const { return metronome_ && metronome_->running(); }
     int metro_bpm() const { return settings_->metro_bpm(); }
     int metro_beats() const { return settings_->metro_beats(); }
+    // The last reading 'Get song BPM' made, for the line under the buttons and for
+    // a harness: the tempo it measured, and the octave of it it did not keep.
+    const TempoGuess& song_bpm() const { return song_bpm_; }
     // Asked to quit, and where the button that asks for it sits: the 'X' in the
     // waveform's top-right corner, recorded by draw() and hit by the mouse.
     bool quitting() const { return quitting_; }
@@ -300,6 +309,11 @@ private:
     // is simply being stopped, false when the file is on its way out anyway.
     void stop_metronome(bool resume_output = true);
     void toggle_metronome();
+    // 'Get song BPM' / the button beside START: measure the pulse of the loaded file,
+    // or of its loop where one is marked, and set the tempo to what it measures.
+    // Setting the tempo is all it does - the click is not started by it - and a
+    // reading that finds nothing leaves the tempo where it was.
+    void measure_song_bpm();
     // 'Tap tempo': the beat of a tap is the gap before it, so the tempo is the
     // average of the recent gaps, oldest and longest ones thrown out first.
     void register_tap();
@@ -315,6 +329,11 @@ private:
     // The metronome the tools panel runs, owned by whoever handed it in (main.cpp, or
     // a test with one built to stay silent).  null means the panel has nothing to run.
     Metronome* metronome_ = nullptr;
+    // The last answer 'Get song BPM' produced, kept to say back under the buttons.
+    // Not found is what that line draws as 'no beat found', and the tempo the answer took
+    // the place of is the one it names as 'was'.
+    TempoGuess song_bpm_;
+    int song_bpm_was_ = 0;
     std::string title_;  // window-title suffix when no file is loaded
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;

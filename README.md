@@ -30,15 +30,16 @@ and `.mp3`, mono or stereo.  Pass a file to open it, or run the program on its o
 and open one from the window (**Load** button or `L`, which starts in the folder of
 the file you had last, using the desktop's own zenity or kdialog; on Windows, its own
 open dialog).  `Tab` swaps the waveform for a **tools** band holding a metronome —
-tempo 30–250 BPM, beats in a bar, a **Tap tempo** button — and it makes its own click,
-so it runs with no file open at all; a click and a song are never audible together.
+tempo 30–250 BPM, beats in a bar, a **Tap tempo** button, and a **Get song BPM** button
+that reads a tempo out of the loaded waveform — and it makes its own click, so it runs
+with no file open at all; a click and a song are never audible together.
 
 ```bash
 sh cpp/build.sh --install          # cpp/dist/bin/zvuk
 sh cpp/appimage.sh                # cpp/dist/zvuk-<version>-x86_64.AppImage
 sh cpp/winbuild.sh                # cpp/dist/zvuk-<version>-win64.zip  (cross build)
-./cpp/dist/zvuk-v0.8-x86_64.AppImage song.mp3
-./cpp/dist/zvuk-v0.8-x86_64.AppImage          # or open the file from the window
+./cpp/dist/zvuk-v0.9-x86_64.AppImage song.mp3
+./cpp/dist/zvuk-v0.9-x86_64.AppImage          # or open the file from the window
 ```
 
 - **[cpp/README.md](cpp/README.md)** - building, dependencies, controls, the

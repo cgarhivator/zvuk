@@ -7,8 +7,8 @@
 #   sh tests/run.sh --all     also the timing harnesses: speed-change latency,
 #                             sustained rate, and the real-time bars (device-paced
 #                             CPU and underruns)
-#   sh tests/run.sh --asan    also stress, seekrace and the settings store,
-#                             built with AddressSanitizer
+#   sh tests/run.sh --asan    also stress, seekrace, the settings store and the
+#                             tempo detector, built with AddressSanitizer
 #
 # Every harness links the objects cmake produced in cpp/build, so it always
 # tests the current sources.  See tests/README.md for what each one checks.
@@ -47,7 +47,7 @@ cmake --build "$CPP/build" -j"$JOBS" >/dev/null
 
 DIR=$(ls -d "$CPP/build/CMakeFiles/"*".dir" | head -1)
 O=$DIR/src
-CORE="$O/decoder.cpp.o $O/waveform.cpp.o $O/stretcher.cpp.o $O/player.cpp.o $O/metronome.cpp.o $O/settings.cpp.o $O/filepicker.cpp.o $O/appicon.cpp.o $O/vendor_impl.cpp.o"
+CORE="$O/decoder.cpp.o $O/waveform.cpp.o $O/stretcher.cpp.o $O/player.cpp.o $O/metronome.cpp.o $O/tempo.cpp.o $O/settings.cpp.o $O/filepicker.cpp.o $O/appicon.cpp.o $O/vendor_impl.cpp.o"
 UIO="$O/ui.cpp.o"
 SDL="-lSDL2 -lSDL2_ttf"
 
@@ -109,6 +109,7 @@ link decodertest "$CORE" "" t_decode
 link bypasstest "$CORE" "" t_bypass
 link stereotest "$CORE" "" t_stereo
 link metronometest "$O/metronome.cpp.o $O/vendor_impl.cpp.o" "" t_metro
+link bpmtest "$O/tempo.cpp.o $O/decoder.cpp.o $O/metronome.cpp.o $O/vendor_impl.cpp.o" "" t_bpm
 link outputtest "$CORE" "" t_output
 link toolstest "$CORE $UIO" "$SDL" t_tools
 
@@ -162,6 +163,18 @@ if timeout 300 "$BIN/t_metro" > "$TMP/metro.log" 2>&1; then
 else
     sed 's/^/    /' "$TMP/metro.log"
     echo "    metronome FAIL (tests/tmp/metro.log)"
+    STATUS=1
+fi
+
+# The tempo detector is measured against synthesised drums whose tempo is known because
+# the harness built them at it, plus the click the START button drives, so it needs no
+# fixture of its own beyond the ones in data/ it walks at the end for a sane reading.
+echo "--- tempo"
+if timeout 300 "$BIN/t_bpm" "$DATA/test.wav" > "$TMP/bpm.log" 2>&1; then
+    grep '^  ' "$TMP/bpm.log" | sed 's/^/    /'
+else
+    grep '^  ' "$TMP/bpm.log" | sed 's/^/    /'
+    echo "    tempo FAIL (tests/tmp/bpm.log)"
     STATUS=1
 fi
 
@@ -232,13 +245,14 @@ if [ "$ASAN" = 1 ]; then
     fi
     cmake --build "$B2" -j"$JOBS" >/dev/null
     D2=$(ls -d "$B2/CMakeFiles/"*".dir" | head -1)/src
-    C2="$D2/decoder.cpp.o $D2/waveform.cpp.o $D2/stretcher.cpp.o $D2/player.cpp.o $D2/metronome.cpp.o $D2/settings.cpp.o $D2/filepicker.cpp.o $D2/appicon.cpp.o $D2/vendor_impl.cpp.o"
+    C2="$D2/decoder.cpp.o $D2/waveform.cpp.o $D2/stretcher.cpp.o $D2/player.cpp.o $D2/metronome.cpp.o $D2/tempo.cpp.o $D2/settings.cpp.o $D2/filepicker.cpp.o $D2/appicon.cpp.o $D2/vendor_impl.cpp.o"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/stress.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_stress_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/seekrace.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_seek_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/settingstest.cpp" $C2 "$D2/ui.cpp.o" $INC $LIBS $SDL -fsanitize=address -o "$BIN/t_settings_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/opentest.cpp" $C2 "$D2/ui.cpp.o" $INC $LIBS $SDL -fsanitize=address -o "$BIN/t_open_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/bypasstest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_bypass_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/practicetest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_practice_asan"
+    eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/bpmtest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_bpm_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/metronometest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_metro_asan"
     eval g++ -O1 -g -fsanitize=address -std=gnu++20 "'$TESTS'/src/outputtest.cpp" $C2 $INC $LIBS -fsanitize=address -o "$BIN/t_output_asan"
     echo "--- AddressSanitizer (every Player call instrumented)"
@@ -248,6 +262,7 @@ if [ "$ASAN" = 1 ]; then
     run opentest_asan t_open_asan test.wav 1
     run bypasstest_asan t_bypass_asan long22.wav 1
     run practicetest_asan t_practice_asan test.wav 3
+    run bpmtest_asan t_bpm_asan test.wav 1
     run outputtest_asan t_output_asan test.wav 3
     # The metronome writes into the buffers miniaudio hands it, which is exactly the
     # pointer arithmetic ASAN is for.  It needs no fixture.

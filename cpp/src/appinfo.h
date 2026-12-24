@@ -23,7 +23,7 @@ inline constexpr const char* kAppName = "Zvuk";
 //     name with this line, so the two cannot quietly drift apart
 //
 // Bump it together with the git tag, which is what the release is named after.
-inline constexpr const char* kAppVersion = "0.8";
+inline constexpr const char* kAppVersion = "0.9";
 
 // The copyright holder's name, printed under the version label so a screenshot
 // carries the same attribution the SPDX headers and LICENSE carry.

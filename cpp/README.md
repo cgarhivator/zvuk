@@ -24,7 +24,7 @@ child process, and if no such tool exists the window says so instead of failing.
 window title is `Zvuk - <file>`, and `CMakeLists.txt` reads that same constant to
 name the executable (lower-cased, so `zvuk`). Change it, re-run cmake, and both
 follow.  The same header holds `kAppVersion` and `kAppAuthor`: the window prints
-them as two small lines — `Zvuk v0.8` over `Ivan Arsic` — above its `Press F1 for
+them as two small lines — `Zvuk v0.9` over `Ivan Arsic` — above its `Press F1 for
 help` hint, so a screenshot carries both the build and the attribution.  Bump the
 version in the commit you tag: `appimage.sh` reads `kAppVersion` too and says so when
 the name it derives from git and the version the window prints disagree.
@@ -364,14 +364,14 @@ whole thing with
 self-mounting executable:
 
 ```bash
-git tag -a v0.8 -m "Zvuk 0.8"        # tag the commit you intend to ship
-sh cpp/appimage.sh                   # cpp/dist/zvuk-v0.8-x86_64.AppImage
+git tag -a v0.9 -m "Zvuk 0.9"        # tag the commit you intend to ship
+sh cpp/appimage.sh                   # cpp/dist/zvuk-v0.9-x86_64.AppImage
 VERSION=1.0 sh cpp/appimage.sh       # or name it whatever you want
-./cpp/dist/zvuk-v0.8-x86_64.AppImage song.mp3
+./cpp/dist/zvuk-v0.9-x86_64.AppImage song.mp3
 ```
 
 The middle part of that name is the version, taken from `git describe --always
---dirty`: an **annotated** tag on the commit you are building (`v0.8`), otherwise
+--dirty`: an **annotated** tag on the commit you are building (`v0.9`), otherwise
 the short commit hash (`zvuk-1a67f45`), with `-dirty` appended while the tree has
 uncommitted changes. A plain `git tag v0.1` is invisible to `git describe`, which
 is why tagging releases with `git tag -a` is worth the two extra characters. The
@@ -382,7 +382,7 @@ AppImageLauncher and AppImageUpdate tell a new release apart from a second copy 
 the same one.  The script also compares that name with `kAppVersion` in
 `src/appinfo.h` - what the window itself prints - and says so out loud when they
 disagree, which is what happens while the commit being built is untagged: the file
-is `zvuk-1a67f45`, the window says `Zvuk v0.8`. `appimage.sh` never deletes earlier
+is `zvuk-1a67f45`, the window says `Zvuk v0.9`. `appimage.sh` never deletes earlier
 builds, so a superseded `.AppImage` in `cpp/dist` is yours to remove.
 
 The layout inside the image is `usr/bin/zvuk` + `usr/lib/*.so` +
@@ -425,7 +425,7 @@ The same sources build a Windows binary, cross-compiled from Linux with
 [mingw-w64](https://mingw-w64.org/):
 
 ```bash
-sh cpp/winbuild.sh                   # cpp/dist/zvuk-v0.8-win64.zip
+sh cpp/winbuild.sh                   # cpp/dist/zvuk-v0.9-win64.zip
 VERSION=1.0 sh cpp/winbuild.sh       # or name it whatever you want
 ```
 
@@ -443,7 +443,7 @@ that version's zip and leaves the others in `cpp/dist` alone.
 
 The zip holds one folder:
 
-    zvuk-v0.8-win64/
+    zvuk-v0.9-win64/
         zvuk.exe               the app, with the C++ runtime inside it
         SDL2.dll               SDL2 2.32.10, from SDL's own mingw build
         SDL2_ttf.dll           SDL2_ttf 2.24.0, with freetype and harfbuzz inside it
@@ -470,8 +470,9 @@ Two things a Windows user notices that a Linux user does not:
 
 What is checked here is `wine`: the three DLLs resolve, the decoder runs (`test.wav`
 reports `6.00 s`), the window opens and closes, the main, help and settings overlays
-each draw a frame - the settings overlay showing the Skip row, and the same main frame
-the Linux build draws - and the settings file lands in `%APPDATA%` and reads back.
+and the tools band each draw a frame - the settings overlay showing the Skip row, the
+band drawn both over a file and over an empty window, and the same main frame the Linux
+build draws - and the settings file lands in `%APPDATA%` and reads back.
 What `wine` cannot check is the audio device: the DSP is the same `bungee.dll`, but
 playback here has not been measured on real Windows hardware, so the CPU figures above
 belong to the Linux build.  Neither can it check the open dialog: `GetOpenFileNameW`
@@ -536,6 +537,7 @@ including the details that used to differ between builds.
 | `I` / `O` | Loop-in / loop-out at the playhead (plain `O`, not `Ctrl` + `O`) |
 | `K` / `Backspace` | Clear loop points |
 | `P` | Practice mode on / off (the same as the **Practice** button) — a song ramps by percent a repetition, the click by BPM a bar |
+| `B` | **Get song BPM** (the same as that button, which is only live with the tools band open): measure the loaded song's pulse and set the metronome's tempo to it — see **Tools: the metronome** |
 | `F1` | Toggle the help overlay (moved here from `H`) |
 | `S` | Toggle the settings panel (per-file speed/pitch saving, remembered window) |
 | `W` | Remember window position and size, on / off (the same as the panel's **Remember window** row) |
@@ -660,6 +662,8 @@ showing stays showing.
 | **Tap tempo** | — | sets the tempo from the rate of the clicks instead |
 | **Beats in a bar** bar and box | 1–13 | the meter.  The first beat of every bar is accented |
 | **START** / **STOP** | — | runs the click, and stops it |
+| **Get song BPM** | 30–250 | measures the pulse of the loaded song (or of its loop) and sets the tempo to it; it names a tempo, it never starts the click |
+| `B` | 30–250 | the same key as that button |
 | `Space` | — | the same key as that button: it runs the click, and stops it again.  Over the waveform it is still play / pause |
 | `P` / the **Practice** button | 1–5 | practises the click: every bar that finishes adds that many BPM to the tempo (see **Practice mode** above) |
 
@@ -693,6 +697,46 @@ away, `L` / the **Load** button, and quitting all stop the click; the last two d
 the player's device again, since nothing is about to play.  Only `Space` leaves the band
 open with the song still paused where the click interrupted it.
 
+**Get song BPM** measures the loaded song and puts the metronome at what it measured.
+It is the button at the right end of the **START** band, `B` is its key, and it is dim and
+does nothing with no file loaded.  What it measures is the loop where a loop is set —
+`I` and `O` over the waveform first, then `Tab` — and otherwise the span from where the song
+starts, taking up to a minute of it; a song, or a loop, shorter than four seconds is too
+short to hold a beat grid, and a loop shorter than that but with a song behind it is measured
+on further into the song instead of answering the subdivision it barely contains.  Naming a
+tempo is all it does: the click is not started, so `START` (or `Space`) runs the song's
+tempo whenever you want to hear it against the click, and a practising click keeps its
+ladder from the new tempo.
+
+It finds the pulse the way a hand keeping time does — by watching where the sound
+*suddenly gets louder* rather than what pitch is in it — so it works on the waveform the
+window already has at full rate, needs nothing installed, and is `src/tempo.{h,cpp}`, a
+function you call with samples and a span and that answers a tempo or nothing at all.  It
+listens to four bands of the sound at once (the band a kick lives in and the three above it,
+where snares and hats live), compares each band with how loud it has generally been a moment
+before, and subtracts the ordinary running level of the whole file, so a pad that never stops
+or a room tone does not count as a struck thing.  Where the loudness jumps are lined up in a
+regular grid is the tempo: 128 BPM is a jump every 0.47 s, which at 44.1 kHz is 40 analysis
+hops of 512 samples.  That grid is searched finely — first by fractions of the hop, then
+corrected against the exact samples the jumps actually landed on — so the number it reports is
+not a rounded guess.
+
+**One beat and its subdivision are not distinguishable from onsets, and the detector says
+so rather than pretending otherwise.**  A grid of hi-hats on every eighth note marks the same
+striking as the beat at half that rate, and nothing in the waveform separates the two claims:
+so among the readings that are octaves of one another, the one kept is the tempo the click is
+*already at* — 120 already on the metronome makes a 60 BPM song answer 120, and 60 makes the
+same twelve seconds answer 60 — while the nearest of those readings that marks the striking in
+its own right is named beside it (`Song suggests 120.0 BPM (or 60.2), was 120`).  A reading that
+is not an octave away is a different claim, not the same one seen closer or further, so it is
+never drifted to: a song whose only grid is a sparse kick answers the spacing the waveform
+really marks even when the click sits at double it.  `Tap tempo` is unaffected by any of this.
+
+It answers nothing — `no beat found` — rather than guessing, for silence, a file with no
+variation in it, a held tone or a drone with no striking in it, noise with no pattern, a span
+too short, and for pulse too weak to tell from noise.  A file that reads no tempo leaves the
+number you already had exactly where it was, and the footer names no tempo it did not
+measure: `no beat found` is the whole of what it says in that case.
 **Tap tempo** reads a rate rather than the gap between two clicks, so it does not care
 how fast the hand is: taps older than two and a half seconds are dropped, the remaining
 gaps are compared against their median so a tap missed or doubled cannot swing the
@@ -891,6 +935,10 @@ Extra flags used for automated testing, harmless to leave in:
 - `--settings-path <file>` — use this settings file instead of
   `~/.config/zvuk/settings.json`. The test scripts use it so they never touch the
   real config.
+- `--show-tools` — open the tools band before the first frame, the way `Tab` does.
+  `tests/appcheck.sh` and the wine gate use it to have the built program itself draw
+  the band, over a file and over an empty window, since no visible key press is
+  available to a headless run.
 - `--open-dialog` — open the file dialog immediately, the way pressing the **Load**
   button does.  With `ZVUK_FILE_PICKER=<script>` standing in for zenity/kdialog,
   that is how `tests/appcheck.sh` drives the dialog headlessly.  `ZVUK_FILE_PICKER`

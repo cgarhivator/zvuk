@@ -236,12 +236,13 @@ fi
 # directory of the executable.  The dump paths are relative for the same reason -
 # wine hands a Windows program the text as typed, so a /mnt/... path would not be
 # a path Windows understands.
-win_gate() {  # win_gate <label> <expected exit> <args...>
-    label=$1
-    want=$2
-    shift 2
-    out=$GATE_DIR/gate.log
-    if (cd "$GATE_DIR" && SDL_VIDEODRIVER=dummy WINEDEBUG=-all "$WINE" "$APP.exe" "$@" >"$out" 2>&1); then
+win_gate_in() {  # win_gate_in <directory> <label> <expected exit> <args...>
+    dir=$1
+    label=$2
+    want=$3
+    shift 3
+    out=$dir/gate.log
+    if (cd "$dir" && SDL_VIDEODRIVER=dummy WINEDEBUG=-all "$WINE" "$APP.exe" "$@" >"$out" 2>&1); then
         got=0
     else
         got=$?
@@ -252,6 +253,9 @@ win_gate() {  # win_gate <label> <expected exit> <args...>
         exit 1
     fi
     echo "  $label ok"
+}
+win_gate() {  # win_gate <label> <expected exit> <args...>
+    win_gate_in "$GATE_DIR" "$@"
 }
 
 if [ "$VERIFY" = 1 ]; then
@@ -281,8 +285,25 @@ if [ "$VERIFY" = 1 ]; then
         win_gate "draw help overlay" 0 test.wav --no-audio --autoexit 1 --dump-help help.bmp
         win_gate "draw settings overlay" 0 test.wav --no-audio --autoexit 1 \
             --dump-settings settings.bmp
-        for bmp in frame help settings; do
-            f=$GATE_DIR/$bmp.bmp
+        # The tools band as the shipped executable draws it, with a file loaded and
+        # with none: the second one is the band's inert shape - START and Get song BPM
+        # both asking for nothing.
+        win_gate "draw tools band" 0 test.wav --no-audio --autoexit 1 --show-tools \
+            --dump-frame tools.bmp
+        # The band over an empty window.  GATE_DIR holds a test.wav on purpose, and a
+        # launch with no argument reads a test.wav sitting in its own folder, so this one
+        # runs from a sibling folder holding the exe, its DLLs and no audio at all.
+        remove_tree "$GATE_DIR/empty"
+        mkdir -p "$GATE_DIR/empty"
+        cp "$BIN_DIR/$APP.exe" "$BIN_DIR/"*.dll "$GATE_DIR/empty/"
+        win_gate_in "$GATE_DIR/empty" "draw tools band with no file" 0 \
+            --no-audio --autoexit 1 --show-tools --dump-frame tools-empty.bmp
+        cmp -s "$GATE_DIR/tools.bmp" "$GATE_DIR/empty/tools-empty.bmp" && {
+            echo "winbuild.sh: the band over a file and the band over an empty window are" >&2
+            echo "             the same picture, which means the file made no difference" >&2
+            exit 1; }
+        for f in frame.bmp help.bmp settings.bmp tools.bmp empty/tools-empty.bmp; do
+            f=$GATE_DIR/$f
             [ -f "$f" ] || { echo "winbuild.sh: $f was not written" >&2; exit 1; }
             # 640x360 and 1000x640 frames of 32-bit pixels are far larger than this.
             [ "$(wc -c < "$f")" -gt 100000 ] || {
@@ -388,9 +409,9 @@ Tools: the metronome
 
 Tab replaces the waveform with a tools panel one third of the window wide: a tempo
 (BPM, 30 to 250), a Tap tempo button, the number of beats in a bar (1 to 13, the
-first beat of each bar is accented) and START.  Drag a bar or type in its box,
-either one sets the other, and both numbers are kept in the settings file above as
-metro_bpm and metro_beats.
+first beat of each bar is accented), START, and Get song BPM beside it.  Drag a bar
+or type in its box, either one sets the other, and both numbers are kept in the
+settings file above as metro_bpm and metro_beats.
 
 The metronome makes its own click and runs even with no file loaded.  A click and a
 song are never audible together: Tab pauses a playing song on the way into the panel
@@ -406,7 +427,25 @@ tempo START runs at is the first bar, every bar that finishes adds the Practice 
 as so many BPM, and it holds at 250 BPM, this metronome's fastest tempo.  STOP puts
 back the tempo the run started at, so a climb never changes what is saved, and naming
 a tempo while it walks - typing one, dragging its bar or tapping tempo - restarts the
-ladder from there.
+ladder from there.  Get song BPM is what sets that starting tempo from a song.
+
+Get song BPM
+------------
+
+The button to the right of START (B is its key), dim while no file is loaded.  It
+reads a tempo out of the loaded waveform and writes it into the BPM row, saying what
+it found under the panel - "Song suggests 127.9 BPM, was 100" - and leaving the tempo
+where it was when it finds no beat at all ("no beat found").  It only sets the tempo:
+it never starts the click, and never touches the file.
+
+It reads the loop when both loop points are set, otherwise the song from where it
+starts, for at most a minute.  What it looks for is where
+the loudness of the waveform suddenly rises, band by band, and which steady grid of
+beats - between 30 and 250 BPM - explains the most of those rises with the fewest
+spare beats.  A steady pattern cannot tell a beat apart from its half or its double,
+so when both explain the striking equally well it takes the one nearer the tempo the
+BPM row already holds, and names the other in the message when it is a serious rival.
+Speech, ambient recordings and drones have no such grid: they get "no beat found".
 
 Keyboard
 --------
@@ -426,6 +465,8 @@ PageUp / PageDown          window size, mouse wheel zooms the timeline
 Tab                        swap the waveform for the tools panel (the metronome),
                            and back again - a playing song pauses on the way in, the
                            click stops on the way back
+B                          with the tools panel open: Get song BPM, the tempo of the
+                           loaded waveform into the BPM row
 F1                         help list
 S                          settings panel
 W                          remember the window position and size, on / off
