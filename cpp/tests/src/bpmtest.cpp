@@ -390,6 +390,87 @@ int main(int argc, char** argv) {
                " BPM, measured over as much of the song as there is");
     }
 
+    // A thin reading is one the striking only partly supports.  Until now the octave the striking
+    // is a whole multiple of was measured, found not to mark every strike by itself, and dropped,
+    // so a thin song answered as a lone grain of its beat and nothing was said about the beat.
+    // Such an octave now stays in the running when it is a whole octave away and fits only a
+    // little worse: the grain nearest the BPM you are clicking at is the answer, and the other
+    // octave is named beside it.  Twelve seconds of a bar, struck a little off, is the shape of
+    // song these readings come from, and every number below is what this build measures.
+    {
+        // Jitter is drawn from the shared seed of this file, so each bar here resets it first: a
+        // fixture must read the same however many bars were built before it.
+        auto struck = [](double bpm, double seconds, int beats, int parts, const int* pattern,
+                         double off) {
+            g_seed = 0x9e3779b9u;
+            return kit(bpm, seconds, beats, parts, pattern, off);
+        };
+
+        // A kick only on beat one at 120 BPM.  The 31.7 BPM grain used to be the whole answer,
+        // with nothing named beside it; the same kicks a whole octave higher answer 63 BPM now,
+        // at a click of 120 and at a click of 60 alike, and 31.7 is named under the answer.
+        const std::vector<float> kicks120 = struck(120.0, 12.0, 4, 4, sparse, 0.15);
+        expect_bpm("a 120 BPM bar of kicks only, struck a little off", kicks120, 63.4, 1.0, 0.99,
+                   120.0, 31.7);
+        expect_bpm("  the same bar, click at 60", kicks120, 63.4, 1.0, 0.99, 60.0, 31.7);
+
+        // The same shape struck looser, at 110 BPM: twelve seconds of it used to answer 30.4 BPM
+        // and that was taken for an answer.  A click at 120 gets the octave above the kicks, a
+        // click at 80 gets the grain the kicks themselves mark, and each answer names the other.
+        const std::vector<float> kicks110 = struck(110.0, 12.0, 4, 4, sparse, 0.30);
+        expect_bpm("a sparse 110 BPM bar, struck loose", kicks110, 122.1, 1.0, 0.99, 120.0, 60.2);
+        expect_bpm("  the same bar, click at 80", kicks110, 60.2, 1.0, 0.99, 80.0, 30.4);
+
+        // An ordinary bar of kicks, hats and a snare at 90 BPM, and the same bar at 140 BPM: the
+        // two octaves are worth believing here, so the click decides which one the song is taken
+        // at, and the other is named.
+        const std::vector<float> bar90 = struck(90.0, 12.0, 4, 8, bar8, 0.15);
+        expect_bpm("a 90 BPM bar struck a little off", bar90, 94.0, 1.0, 0.35, 120.0, 47.0);
+        expect_bpm("  the same bar, click at 60", bar90, 47.0, 1.0, 0.35, 60.0, 94.0);
+        const std::vector<float> bar140 = struck(140.0, 12.0, 4, 8, bar8, 0.15);
+        expect_bpm("a 140 BPM bar struck a little off", bar140, 166.7, 1.0, 0.28, 120.0, 82.3);
+        expect_bpm("  the same bar, click at 80", bar140, 82.3, 1.0, 0.28, 80.0, 166.7);
+
+        // Kicks, hats and a snare at 140 BPM: a click at 120 is answered at the bar's own tempo
+        // with its half named beside it, a click at 80 is answered at that half.
+        const std::vector<float> kit140 = struck(140.0, 12.0, 4, 4, driving, 0.15);
+        expect_bpm("a 140 BPM bar of kicks, hats and a snare", kit140, 140.1, 1.0, 0.35, 120.0,
+                   69.7);
+        expect_bpm("  the same kit, click at 80", kit140, 69.7, 1.0, 0.35, 80.0, 35.3);
+
+        // Kicks and a hat on every eighth at 160 BPM.  The click changes which octave is the
+        // answer, and the number saying how sure that answer is does not move: 0.49 at a click of
+        // 120, at 80 and at 60 alike.  Sureness is measured at the grain that explains the
+        // striking, not at the grain the click happened to pick.
+        const std::vector<float> kit160 = struck(160.0, 12.0, 4, 4, driving, 0.15);
+        expect_bpm("kicks and hats on every eighth at 160 BPM", kit160, 90.7, 1.0, 0.45, 120.0,
+                   45.3);
+        expect_bpm("  the same kit, click at 60", kit160, 45.3, 1.0, 0.45, 60.0, 90.7);
+
+        // Hats on every eighth note, at 100 and at 128 BPM: only the subdivision is audible, so
+        // the reading is thin, and at 128 it is the click that makes it an 85 BPM answer or a
+        // 169 BPM one.
+        expect_bpm("a 100 BPM bar of hats only, struck a little off",
+                   struck(100.0, 12.0, 4, 8, hats, 0.15), 82.1, 1.0, 0.15, 120.0, 40.9);
+        const std::vector<float> hats128 = struck(128.0, 12.0, 4, 8, hats, 0.15);
+        expect_bpm("a 128 BPM bar of hats only, struck a little off", hats128, 169.4, 1.0, 0.12,
+                   120.0, 84.7);
+        expect_bpm("  the same bar, click at 80", hats128, 84.7, 1.0, 0.12, 80.0, 169.4);
+
+        // The other half of the same change: an octave relative is no longer held against the
+        // answer it is an octave of, so a reading whose only rival is its own octave reports the
+        // 1.00 it always deserved.  This bar reported 0.29 before.
+        expect_bpm("a 140 BPM bar of kicks only, struck a little off",
+                   struck(140.0, 12.0, 4, 4, sparse, 0.15), 70.8, 1.0, 0.99, 120.0, 0.0);
+
+        // The gate is not a free pass either: a bar this sparse says nothing about its own tempo,
+        // and stays a refusal here exactly as it did before.
+        expect_no_tempo("an 80 BPM bar of kicks only, struck a little off",
+                        struck(80.0, 12.0, 4, 4, sparse, 0.15));
+        expect_no_tempo("a 90 BPM bar of kicks only, struck a little off",
+                        struck(90.0, 12.0, 4, 4, sparse, 0.15));
+    }
+
     // Every fixture: a sane, repeatable answer rather than a particular number.
     const std::string folder = file.substr(0, file.find_last_of('/') + 1);
     for (const char* name : {"test.wav", "test.mp3", "long22.wav", "stereo_lr.wav", "sr22050.mp3",

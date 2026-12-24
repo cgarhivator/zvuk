@@ -75,6 +75,15 @@ constexpr double kRefineReach = 0.1;
 constexpr double kOctaveAccAccept = 0.70;
 constexpr double kOctaveRecallAccept = 0.45;
 
+// The one case the rule above is too strict for: a window in which nothing marks the
+// striking, where the best reading is a guess rather than a claim.  A sparse recording
+// genuinely cannot tell its beat from its own subdivision, so there its exact half and
+// double join the family and the metronome's tempo picks which grain to play.  An octave
+// that is merely near, or that carries much less of the striking than the guess it is a
+// relative of, still stays out.
+constexpr double kOctaveExact = 0.02;   // an exact half or double, not merely near one
+constexpr double kThinFitShare = 0.5;   // how much of a thin reading's fit an octave needs
+
 // A window with no movement in it has no tempo, and no amount of comb scoring will make
 // one honest.  A held note or a drone is exactly that: loud, but nothing struck.
 constexpr double kTempoMinFlux = 0.01;
@@ -399,6 +408,15 @@ bool octave_like(double a, double b) {
   return std::fabs(steps - std::round(steps)) < 0.12;  // a doubling or a halving, or that near
 }
 
+// Whether one period is a genuine half or double of another rather than merely inside the
+// octave halo of it.  The octaves this detector seeds are exact; a peak refined onto a
+// neighbouring grid can land near an octave without being the same claim at another grain.
+bool whole_octave(double a, double b) {
+  const double steps = std::log2(a / b);
+  const double grain = std::round(steps);
+  return std::fabs(grain) >= 1.0 && std::fabs(steps - grain) < kOctaveExact;
+}
+
 bool same_period(double a, double b) { return std::fabs(a - b) < std::max(1.0, 0.02 * b); }
 
 // Whether a comb of this period stands on the striking itself rather than on a grid with
@@ -573,11 +591,26 @@ TempoGuess estimate_bpm(const std::vector<float>& mono, int sample_rate, long fi
   // and double-tempo readings that mark that same striking are the same answer at another
   // grain, so among them the tempo the metronome is already running at is the one kept.  A
   // relative that does not mark the striking is a different claim rather than another grain,
-  // so the metronome's current tempo never drags the answer across an octave on thin evidence.
+  // so the metronome's current tempo never drags a firm answer across an octave.
+  //
+  // A window in which nothing marks the striking is the thin case: there the best reading is
+  // a guess about spacing rather than a claim about the hits, so its exact octaves join the
+  // family and the click decides which grain to play.
+  const bool best_marks = marks_the_strikes(best.score);
   std::vector<Candidate> family;
   for (const Candidate& candidate : field) {
-    const bool marks = marks_the_strikes(candidate.score);
-    if (octave_like(candidate.period, best.period) && marks) {
+    if (!octave_like(candidate.period, best.period)) {
+      continue;
+    }
+    if (marks_the_strikes(candidate.score)) {
+      family.push_back(candidate);
+      continue;
+    }
+    const double bpm_at = env.bpm_of(candidate.period);
+    const bool in_range = bpm_at >= kTempoMinBpm && bpm_at <= kTempoMaxBpm;
+    const bool thin_share = candidate.score.fit >= kThinFitShare * best.score.fit;
+    if (!best_marks && in_range && thin_share &&
+        whole_octave(candidate.period, best.period)) {
       family.push_back(candidate);
     }
   }
@@ -595,17 +628,20 @@ TempoGuess estimate_bpm(const std::vector<float>& mono, int sample_rate, long fi
 
   // How much better this reading is than the best reading at a spacing that is not an octave
   // away from it.  A grid at three halves of the beat, say, is a rival; a grid at twice the
-  // beat is the same beat seen at a different grain.
+  // beat is the same beat seen at a different grain.  It is measured at the grain that explains
+  // the striking best rather than at the one the click picked: which grain to play is the
+  // click's decision, the certainty belongs to the striking, so naming the tempo a person is
+  // clicking at costs the answer nothing.
   double rival_fit = 0.0;
   for (const Candidate& candidate : field) {
-    if (octave_like(candidate.period, chosen.period)) {
+    if (octave_like(candidate.period, best.period)) {
       continue;
     }
     if (candidate.score.fit > rival_fit) {
       rival_fit = candidate.score.fit;
     }
   }
-  const double certainty = 1.0 - rival_fit / std::max(1e-9, chosen.score.fit);
+  const double certainty = 1.0 - rival_fit / std::max(1e-9, best.score.fit);
   if (certainty < kTempoMinConfidence) {
     return out;
   }
@@ -621,7 +657,8 @@ TempoGuess estimate_bpm(const std::vector<float>& mono, int sample_rate, long fi
   // measures at the spacing of its marks, and a song driven by hi-hats measures on the hi-hats.
   // The nearest half or double of the answer that marks striking of its own is named in the
   // footer, because onsets genuinely cannot tell those readings apart; a grid whose beats fall
-  // mostly in between the hits is left out, so a plain 4/4 kit carries no parenthetical.
+  // mostly in between the hits is left out, so a plain 4/4 kit carries no parenthetical.  A
+  // thin answer names its exact octave too, because there the grain is the click's choice.
   double nearest_octaves = 1e30;
   double runner_up = 0.0;
   for (const Candidate& candidate : field) {
@@ -633,9 +670,14 @@ TempoGuess estimate_bpm(const std::vector<float>& mono, int sample_rate, long fi
       continue;
     }
     const double bpm_at = env.bpm_of(candidate.period);
-    const bool bpm_in_range = bpm_at >= kTempoMinBpm && bpm_at <= kTempoMaxBpm;
-    if (!marks_the_strikes(candidate.score) || candidate.score.fit < kTempoMinFit ||
-        !bpm_in_range) {
+    if (bpm_at < kTempoMinBpm || bpm_at > kTempoMaxBpm) {
+      continue;
+    }
+    const bool marks = marks_the_strikes(candidate.score);
+    const bool same_guess = !marks_the_strikes(chosen.score) &&
+                            whole_octave(candidate.period, chosen.period) &&
+                            candidate.score.fit >= kThinFitShare * chosen.score.fit;
+    if ((!marks || candidate.score.fit < kTempoMinFit) && !same_guess) {
       continue;
     }
     const bool nearer = octaves < nearest_octaves - 1e-9;
