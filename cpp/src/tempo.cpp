@@ -692,3 +692,70 @@ TempoGuess estimate_bpm(const std::vector<float>& mono, int sample_rate, long fi
   }
   return out;
 }
+
+TempoSpanGuess estimate_bpm_across_song(const std::vector<float>& mono, int sample_rate,
+                                        double start_seconds, double preferred_bpm) {
+  TempoSpanGuess answer;
+  if (mono.empty() || sample_rate <= 0) {
+    return answer;
+  }
+  const double rate = static_cast<double>(sample_rate);
+  long first = static_cast<long>(start_seconds * rate);
+  if (first < 0) {
+    first = 0;
+  }
+  const long total = static_cast<long>(mono.size());
+  if (first >= total) {
+    return answer;  // the song ends before the place being read
+  }
+  const long window = static_cast<long>(kTempoScanWindow * rate);
+
+  // Every piece is measured before one of them is chosen, so the choice can weigh the whole
+  // of what was read rather than what the first piece to say anything said.
+  struct Piece {
+    TempoGuess guess;
+    double start;
+  };
+  std::vector<Piece> heard;
+  for (int piece = 0; piece < kTempoScanWindows; ++piece) {
+    const long from = first + static_cast<long>(piece) * window;
+    if (from >= total) {
+      break;
+    }
+    long to = from + window;
+    if (to > total) {
+      to = total;
+    }
+    // A tail too short to hold a beat is not a piece, and there is nothing further in.
+    if (static_cast<double>(to - from) / rate < kTempoMinSpan) {
+      break;
+    }
+    const TempoGuess found = estimate_bpm(mono, sample_rate, from, to, preferred_bpm);
+    // A piece that answers nothing is passed over: the beat may be further into the song.
+    if (found.bpm > 0.0) {
+      heard.push_back({found, static_cast<double>(from) / rate});
+    }
+    if (to >= total) {
+      break;  // the whole of the song that gets read has been read
+    }
+  }
+
+  double best = 0.0;
+  for (const Piece& piece : heard) {
+    if (piece.guess.confidence > best) {
+      best = piece.guess.confidence;
+    }
+  }
+  // The piece that read best, except that a piece which read within kTempoScanTie of the
+  // best keeps the answer if it came first: pieces of one steady playing measure within a
+  // hair of each other, and the beat the user hears first is worth crediting to the first
+  // place it was heard.
+  for (const Piece& piece : heard) {
+    if (piece.guess.confidence + kTempoScanTie >= best) {
+      answer.guess = piece.guess;
+      answer.start_seconds = piece.start;
+      break;
+    }
+  }
+  return answer;
+}

@@ -54,3 +54,41 @@ struct TempoGuess {
 // answer, so the footer can say "128, or 64" instead of pretending the choice was certain.
 TempoGuess estimate_bpm(const std::vector<float>& mono, int sample_rate, long first_frame,
                         long last_frame, double preferred_bpm = 120.0);
+
+// A song is not one window: an intro, a break or a quiet verse can sit in front of the part
+// that keeps time.  So a song is read in pieces this long, in order, and the answer is the
+// piece that read most certainly rather than whichever piece comes first.
+constexpr double kTempoScanWindow = 30.0;
+constexpr int kTempoScanWindows = 8;  // four minutes of a song is enough to find its beat
+
+// Pieces of one steady song read about equally well: thirty seconds of a 96 BPM kit answers
+// 96.043 with 0.654 and the next thirty seconds the same tempo with 0.655.  So a later piece
+// only takes the answer from an earlier one when it reads clearly better, by this much: a
+// tenth of the certainty that kit reports, and over fifty times the gap between its own
+// two pieces.  Without it a song that beats from its very first bar would have its answer
+// credited to whichever middle piece measured a hair better.
+constexpr double kTempoScanTie = 0.05;
+
+// A reading and the piece of the song it was measured from.  guess.bpm == 0.0 when no piece
+// of the song had anything to say.
+struct TempoSpanGuess {
+  TempoGuess guess;
+  double start_seconds = 0.0;  // where in the song the answered piece began
+};
+
+// The same reading as estimate_bpm, taken over the song a piece at a time from
+// start_seconds: kTempoScanWindows pieces of kTempoScanWindow seconds, each measured with
+// estimate_bpm and each answering for itself.  A piece that answers nothing is passed over
+// and the next one measured, which is what a song that only starts keeping time later on
+// needs; `preferred_bpm` is held to the tempo it was given for every piece, so a reading
+// found further in cannot drag the metronome's octave around by itself.  A tail shorter than
+// kTempoMinSpan is not measured, and the song is not read past the last piece.
+//
+// The answer is the piece that read most certainly, with an earlier piece kept when a later
+// one reads only marginally better (kTempoScanTie); start_seconds in the result is where in
+// the song that piece began, so the footer can say where the reading came from.  Nothing
+// is answered until a piece answers, and no answer is returned until the pieces that were
+// measured are all measured.
+TempoSpanGuess estimate_bpm_across_song(const std::vector<float>& mono, int sample_rate,
+                                        double start_seconds = 0.0,
+                                        double preferred_bpm = 120.0);

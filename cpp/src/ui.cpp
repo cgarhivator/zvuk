@@ -86,6 +86,15 @@ std::string pitch_text(double pitch) {
     return buf;
 }
 
+// A place in the song, named the way the waveform names a place: 1:04 for sixty-four
+// seconds, 0:07 for seven.
+std::string clock_text(double seconds) {
+    const int whole = static_cast<int>(std::lround(seconds));
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%d:%02d", whole / 60, whole % 60);
+    return buf;
+}
+
 // Opening size: 75% of the primary display's width and 50% of its height.  A
 // display that cannot be measured leaves the 1280x720 fallback from ui.h; the
 // same floor PageDown stops at applies here.
@@ -651,6 +660,21 @@ void Ui::cancel_edit() {
 // by the setter itself.
 void Ui::step_number(Row row, int delta) {
     set_row_value(row, row_value(row) + delta);
+}
+
+// 'half' and 'double': the tempo moved by a whole octave, which is the distance between the
+// two readings a striking that marks at both grains leaves.  The row's own bounds hold it,
+// the same ones [-] and [+] stop at, and the number's setter does the rest: a click that is
+// already running moves to the new tempo from the beat after the one playing now.
+void Ui::scale_bpm(double factor) {
+    set_row_value(kRowMetroBpm, static_cast<int>(row_value(kRowMetroBpm) * factor + 0.5));
+}
+
+int Ui::lit_beat() const {
+    // The bars under the beats number follow the click rather than a clock of their own,
+    // which is what keeps the light in step with the sound.  -1 is the click being stopped
+    // or the metronome not being there at all: no bar lit.
+    return metronome_ ? metronome_->last_beat() : -1;
 }
 
 // The app icon, from src/appicon.cpp: what a titlebar, a taskbar entry and an
@@ -1293,6 +1317,8 @@ void Ui::draw_tools_panel() {
     hit_rows_.clear();
     hit_steps_.clear();
     hit_sliders_.clear();
+    hit_boxes_.clear();
+    tool_panels_.clear();
 
     auto measure = [&](SDL_Texture* tex, int& w, int& h) {
         w = h = 0;
@@ -1391,6 +1417,7 @@ void Ui::draw_tools_panel() {
         bpm_line = std::string("Song suggests ") + bpm + " BPM";
         if (!song_bpm_.alternate.empty())
             bpm_line += " (or " + song_bpm_.alternate + ")";
+        bpm_line += song_bpm_span_;
         bpm_line += ", was " + std::to_string(song_bpm_was_);
     }
     SDL_Texture* bpm_text = text(font_, bpm_line.c_str(), rgb(150, 150, 150));
@@ -1410,7 +1437,15 @@ void Ui::draw_tools_panel() {
     const int footer_gap = 12;
     const int step_gap = 18;
 
-    int label_w = 0, value_w = 0, hint_w = 0, line_h = 0;
+    // 'half' and 'double': the two words that move the click between the octaves a
+    // striking that marks at two grains leaves open.  They are measured with the rest so
+    // the room the tempo's row needs is known before anything is drawn.
+    int half_w = 0, double_w = 0, line_h = 0;
+    measure(text(font_bold_, "half", rgb(120, 180, 255)), half_w, line_h);
+    measure(text(font_bold_, "double", rgb(120, 180, 255)), double_w, line_h);
+    const int flank_gap = 10;
+
+    int label_w = 0, value_w = 0, hint_w = 0;
     for (const Number& n : numbers) {
         int w, h;
         measure(text(font_bold_, n.label, rgb(90, 180, 255)), w, h);
@@ -1434,12 +1469,13 @@ void Ui::draw_tools_panel() {
 
     const int tap_band_h = std::max(bar_h, tap_h + 2 * button_pad_y);
     const int run_band_h = std::max(run_h, detect_h) + 2 * button_pad_y;
+    const int panels_h = line_h;  // one bar per beat, as high as the numbers beside them
     const int bpm_line_h = bpm_h > 0 ? 4 + bpm_h : 0;
     const int natural_h = title_y + title_h + group_gap + group_h + block_gap +
-                          2 * (line_h + bar_gap + tap_band_h + block_gap) + run_gap + run_band_h +
-                          footer_gap + footer_h + bpm_line_h + title_y;
+                          2 * (line_h + bar_gap + tap_band_h + block_gap) + panels_h + block_gap +
+                          run_gap + run_band_h + footer_gap + footer_h + bpm_line_h + title_y;
 
-    int box_w = width_ / 3;  // the middle third the panel was asked for
+    int box_w = width_ * 2 / 5;  // two fifths: room for the octave boxes beside the tempo
     if (box_w < 380)
         box_w = 380;  // ...never so narrow that a row's own texts overlap
     if (box_w > width_ - 20)
@@ -1494,21 +1530,83 @@ void Ui::draw_tools_panel() {
                                   number_color(n.row));
         SDL_Texture* hint = text(font_, n.hint.c_str(), rgb(150, 150, 150));
         int w = 0, h = line_h;
+        int label_own = 0;
         if (label) {
             measure(label, w, h);
+            label_own = w;
             SDL_Rect dst{content_x, y, w, h};
             SDL_RenderCopy(renderer_, label, nullptr, &dst);
         }
+        // 'half' and 'double', either side of the tempo's number.  A striking that marks
+        // at two grains leaves two readings a whole octave apart, and these boxes are how
+        // that is settled by hand.  They follow the number's own bounds: 'half' dims at the
+        // floor, 'double' at the top, the way [-] and [+] do.  Both are drawn or neither
+        // is, so the number stays centred between its boxes.
+        int value_at = value_x, boxes_w = 0;
+        const int half_box_w = half_w + 2 * button_pad_x;
+        const int double_box_w = double_w + 2 * button_pad_x;
+        if (is_bpm && half_w > 0 && double_w > 0 &&
+            value_x + half_box_w + flank_gap + value_w + flank_gap + double_box_w <=
+                controls_x - 6)
+            boxes_w = half_box_w + flank_gap + value_w + flank_gap + double_box_w;
+        if (boxes_w > 0)
+            value_at = value_x + half_box_w + flank_gap;
         if (value) {
             measure(value, w, h);
-            SDL_Rect dst{value_x, y, w, h};
+            SDL_Rect dst{value_at, y, std::max(1, w), h};
             SDL_RenderCopy(renderer_, value, nullptr, &dst);
         }
-        if (hint && hint_room > 0) {
-            measure(hint, w, h);
-            const int room = std::min(w, hint_room);
-            SDL_Rect src{0, 0, room, h};
-            SDL_Rect dst{hint_x, y, room, h};
+        if (boxes_w > 0) {
+            const SDL_Rect half_cell{value_x, y - 4, half_box_w, line_h + 8};
+            const SDL_Rect double_cell{value_at + value_w + flank_gap, y - 4, double_box_w,
+                                       line_h + 8};
+            const auto octave_box = [this, &measure](const SDL_Rect& cell, const char* word,
+                                                     bool live) {
+                const SDL_Color fill = live ? rgb(34, 42, 60) : rgb(28, 30, 36);
+                const SDL_Color edge = live ? rgb(90, 130, 200) : rgb(60, 66, 80);
+                const SDL_Color ink = live ? rgb(120, 180, 255) : rgb(60, 80, 110);
+                SDL_SetRenderDrawColor(renderer_, fill.r, fill.g, fill.b, 255);
+                SDL_RenderFillRect(renderer_, &cell);
+                SDL_SetRenderDrawColor(renderer_, edge.r, edge.g, edge.b, 255);
+                SDL_RenderDrawRect(renderer_, &cell);
+                SDL_Texture* glyph = text(font_bold_, word, ink);
+                if (glyph) {
+                    int gw = 0, gh = 0;
+                    measure(glyph, gw, gh);
+                    SDL_Rect dst{cell.x + (cell.w - gw) / 2, cell.y + 4, std::max(1, gw), gh};
+                    SDL_RenderCopy(renderer_, glyph, nullptr, &dst);
+                }
+            };
+            const bool half_live = n.value > min;
+            const bool double_live = n.value < max;
+            octave_box(half_cell, "half", half_live);
+            octave_box(double_cell, "double", double_live);
+            // A box that would have to run past the end of the range is drawn quiet and
+            // answers nothing, the way a dimmed [+] is not a step.  It is the octave
+            // below a tempo at the floor that is not a tempo at all.
+            if (half_live)
+                hit_boxes_.push_back({half_cell, kRowMetroHalf});
+            if (double_live)
+                hit_boxes_.push_back({double_cell, kRowMetroDouble});
+        }
+        // The words that explain a number keep to the end of the row, where they always
+        // were, unless the row is too full there: a panel two fifths of the window wide,
+        // or the octave boxes standing in the way, leaves no room beside the steppers.
+        // Then they go into the stretch of the label column instead, which for the three
+        // letter tempo label is room enough for the range it covers.  A hint is clipped to
+        // the room it is given and never shrunk.
+        int own_w = 0, own_h = 0;
+        if (hint)
+            measure(hint, own_w, own_h);
+        int row_hint_x = hint_x, row_hint_room = hint_room;
+        if (hint && own_w > row_hint_room) {
+            row_hint_x = content_x + label_own + 12;
+            row_hint_room = std::max(0, value_x - 6 - row_hint_x);
+        }
+        if (hint && row_hint_room > 0) {
+            const int room = std::min(own_w, row_hint_room);
+            SDL_Rect src{0, 0, room, own_h};
+            SDL_Rect dst{row_hint_x, y, room, own_h};
             SDL_RenderCopy(renderer_, hint, &src, &dst);  // clipped, never scaled
         }
 
@@ -1540,9 +1638,16 @@ void Ui::draw_tools_panel() {
             hit_steps_.push_back({cell, n.row, g.minus ? -1 : 1});
             sx += step_w + step_gap;
         }
+        // Click the number, then type into it.  A row without flanks makes the whole
+        // stretch from label to steppers clickable, which is wide enough to be easy to
+        // hit; the tempo's row hands that stretch to its two octave boxes, so there the
+        // clickable place is the number itself and the boxes beside it are their own.
         const int band_x = content_x - 6;
-        hit_rows_.push_back({{band_x, y - 5, std::max(1, controls_x - 6 - band_x), line_h + 10},
-                             n.row});
+        const SDL_Rect band =
+            boxes_w > 0 ? SDL_Rect{value_at - 8, y - 5, value_w + 16, line_h + 10}
+                        : SDL_Rect{band_x, y - 5, std::max(1, controls_x - 6 - band_x),
+                                   line_h + 10};
+        hit_rows_.push_back({band, n.row});
         y += line_h;
 
         // The bar: the filled part reaches the value's own place on it, so the bar says
@@ -1593,6 +1698,52 @@ void Ui::draw_tools_panel() {
             hit_rows_.push_back({btn, kRowMetroTap});
         }
         y += tap_band_h + bar_gap + block_gap;
+    }
+
+    // The beats as bars, one per beat, filling the panel's width in beat order: a bar
+    // lights for the beat whose click just sounded, so the light travels along the row at
+    // the tempo the click runs at and the bar the click is counting becomes visible.  The
+    // first bar is green because its click sounds different from the rest; the others are
+    // the grey of the bars they sit under.  While the click is stopped none is lit.
+    const int beats = std::max(1, row_value(kRowMetroBeats));
+    const int panel_gap = 6;
+    const int panel_room = std::max(0, content_w - (beats - 1) * panel_gap);
+    const int panel_base = panel_room / beats;
+    const int panel_extra = panel_room - panel_base * beats;
+    const int sounding = lit_beat();
+    if (panel_base >= 14) {
+        int px = content_x;
+        for (int b = 0; b < beats; ++b) {
+            const bool lit = b == sounding;
+            SDL_Rect panel{px, y, panel_base + (b < panel_extra ? 1 : 0), panels_h};
+            SDL_Color fill = rgb(38, 42, 52), edge = rgb(90, 100, 120);
+            if (lit) {
+                fill = b == 0 ? rgb(60, 200, 120) : rgb(150, 158, 172);
+                edge = b == 0 ? rgb(140, 255, 185) : rgb(215, 225, 240);
+            } else if (b == 0) {
+                fill = rgb(24, 44, 32);
+                edge = rgb(70, 150, 105);
+            }
+            SDL_SetRenderDrawColor(renderer_, fill.r, fill.g, fill.b, 255);
+            SDL_RenderFillRect(renderer_, &panel);
+            SDL_SetRenderDrawColor(renderer_, edge.r, edge.g, edge.b, 255);
+            SDL_RenderDrawRect(renderer_, &panel);
+            // Which beat the bar stands for, inside it when the bar is wide enough to hold it.
+            SDL_Texture* digit = text(font_bold_, std::to_string(b + 1),
+                                      lit ? rgb(255, 255, 255) : rgb(150, 150, 150));
+            if (digit) {
+                int dw = 0, dh = 0;
+                measure(digit, dw, dh);
+                if (dw + 6 <= panel.w) {
+                    SDL_Rect dst{panel.x + (panel.w - dw) / 2, panel.y + (panel.h - dh) / 2,
+                                 dw, dh};
+                    SDL_RenderCopy(renderer_, digit, nullptr, &dst);
+                }
+            }
+            tool_panels_.push_back({panel, b});
+            px += panel.w + panel_gap;
+        }
+        y += panels_h + block_gap;
     }
 
     // START / STOP and 'Get song BPM' on one row under the bars: START keeps the width and
@@ -1690,28 +1841,36 @@ void Ui::draw_tools_panel() {
 // 'Get song BPM': read a tempo out of the loaded file and set the click's number to it.
 // The loop marked over the waveform is the part the user means to practise, so where both
 // its ends are marked it is the part that gets read; otherwise the reading starts where the
-// file does.  Setting the number is the whole of the answer: the click is not started here,
-// and a window that has nothing to say leaves the tempo exactly where it was.
+// file does.  Within that span the song is read a piece at a time: a quiet intro, a break or
+// a verse that does not keep time is measured too and then passed over, so the answer is
+// whichever piece reads most certainly rather than whichever piece comes first, and a song
+// that only starts beating a minute in still gets an answer.  Setting the number is the whole
+// of the answer: the click is not started here, and a song with nothing to say anywhere
+// leaves the tempo exactly where it was.
 void Ui::measure_song_bpm() {
     song_bpm_was_ = settings_->metro_bpm();
+    song_bpm_span_.clear();
     if (!player_ || player_->duration() <= 0.0) {
         song_bpm_ = TempoGuess{};  // the button is dimmed for a reason: nothing to read
         return;
     }
-    long first = 0;
-    long last = player_->total_frames();
-    if (player_->loop_start() && player_->loop_end()) {
-        first = static_cast<long>(*player_->loop_start() * player_->sample_rate());
-        last = static_cast<long>(*player_->loop_end() * player_->sample_rate());
-        if (last <= first)
-            last = player_->total_frames();  // a loop marked backwards is no window at all
-    }
+    double from = 0.0;
+    if (player_->loop_start() && player_->loop_end() &&
+        *player_->loop_end() > *player_->loop_start())
+        from = *player_->loop_start();  // a loop marked backwards is no span at all
     // The file's own one-channel view is what gets read: a stereo file is averaged down to
     // one channel for the waveform anyway, and the detector wants one channel.
-    song_bpm_ = estimate_bpm(player_->waveform_ref(), player_->sample_rate(), first, last,
-                             settings_->metro_bpm());
+    const TempoSpanGuess found =
+        estimate_bpm_across_song(player_->waveform_ref(), player_->sample_rate(), from,
+                                 settings_->metro_bpm());
+    song_bpm_ = found.guess;
     if (song_bpm_.bpm <= 0.0)
-        return;  // nothing measured, so nothing about the metronome changes
+        return;  // nothing measured anywhere in the song, so nothing about it is said
+    // Where the reading came from is only worth naming when it is not the first piece of
+    // what was asked for: a song read from its own beginning, or from the beginning of the
+    // marked loop, needs no place to explain itself.
+    if (found.start_seconds > from + 1.0)
+        song_bpm_span_ = " at " + clock_text(found.start_seconds);
     // The tempo row's own setter: it clamps to the range the row covers, saves the number,
     // and moves a click that is already running from the beat after the one playing now.
     set_row_value(kRowMetroBpm, static_cast<int>(std::lround(song_bpm_.bpm)));
@@ -2396,6 +2555,15 @@ void Ui::handle_left_click(int x, int y) {
     // the value jumping to where it was clicked, and the track is then held: the
     // value follows the mouse until the button is released.
     if (show_tools_) {
+        // 'half' and 'double' sit inside the tempo's band, so they are read before it: the
+        // octave a reading leaves open is what these two settle.
+        for (const HitBox& box : hit_boxes_) {
+            if (!is_tools_row(box.row) || !point_in(box.rect, x, y))
+                continue;
+            commit_edit();
+            scale_bpm(box.row == kRowMetroHalf ? 0.5 : 2.0);
+            return;
+        }
         for (const HitStep& step : hit_steps_) {
             if (!is_tools_row(step.row) || !point_in(step.rect, x, y))
                 continue;

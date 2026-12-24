@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
 // Headless test for the tools panel Tab puts where the waveform is: its layout,
-// the two numbers it holds (typed, stepped, dragged), the tap tempo button, the
-// click that runs from it - Space being that button's key while the band is open -
+// the two numbers it holds (typed, stepped, dragged), the 'half' and 'double'
+// boxes beside the tempo, the row of bars that stands for the beats, the tap tempo
+// button, the click that runs from it - Space being that button's key while the
+// band is open -
 // the tempo it reads out of a loaded song - 'Get song BPM' beside START, B being its
 // key - and the practice ramp the click climbs a bar at a time, including the three
 // things that make it usable at all: it runs with no file loaded, a file gives up
@@ -28,6 +30,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -219,6 +222,10 @@ static void test_panel(Ui& ui) {
 
     const std::vector<Ui::Stepper> steps = ui.tool_steppers();
     check("each number has its own [-] and [+]", steps.size() == 4);
+    const std::vector<Ui::OctaveBox> boxes = ui.tool_boxes();
+    check("half and double stand beside the tempo's number", boxes.size() == 2);
+    const std::vector<Ui::BeatPanel> panels = ui.tool_panels();
+    check("there is one bar for every beat in a bar", panels.size() == size_t(ui.metro_beats()));
     check("no settings row is mixed into the tools", [&] {
         for (const Ui::Stepper& s : steps)
             if (s.row < Ui::kRowMetroBpm)
@@ -240,6 +247,10 @@ static void test_panel(Ui& ui) {
             all.push_back(s.track);
         for (const Ui::Stepper& s : steps)
             all.push_back(s.rect);
+        for (const Ui::OctaveBox& b : boxes)
+            all.push_back(b.rect);
+        for (const Ui::BeatPanel& b : panels)
+            all.push_back(b.rect);
         for (size_t i = 0; i < all.size(); ++i)
             for (size_t j = i + 1; j < all.size(); ++j)
                 if (!disjoint(all[i], all[j]))
@@ -253,6 +264,43 @@ static void test_panel(Ui& ui) {
     check("Get song BPM shares START's row, to its right",
           rows[4].y == rows[3].y && rows[4].h == rows[3].h &&
           rows[4].x >= rows[3].x + rows[3].w && rows[4].w > 60);
+
+    // 'half' and 'double' are the two boxes beside the tempo's number, one an octave
+    // below it and one an octave above.  They are their own click targets, which is why
+    // the tempo's own band narrows to the number itself: a press on a box is that box
+    // rather than a number being typed.
+    if (boxes.size() == 2) {
+        const SDL_Rect half = boxes[0].rect, dbl = boxes[1].rect, number = tool_bands(ui)[0];
+        check("half is the left box, double the right one",
+              boxes[0].row == Ui::kRowMetroHalf && boxes[1].row == Ui::kRowMetroDouble &&
+              half.x < number.x && dbl.x > number.x + number.w);
+        check("  they share the tempo's line rather than taking one of their own",
+              half.y < number.y + number.h && number.y < half.y + half.h &&
+              dbl.y < number.y + number.h && number.y < dbl.y + dbl.h);
+        check("  the number keeps only its own width to be clicked on",
+              number.w < half.w + dbl.w);
+    }
+
+    // The bars the beats number counts out: one per beat, in beat order, in a row of
+    // their own between the sliders and START, filling the panel from edge to edge so
+    // the bar the click is counting is the width of the panel.
+    if (!panels.empty()) {
+        const SDL_Rect meter = slider_for(ui, Ui::kRowMetroBeats).track;
+        bool walked = true;
+        for (size_t i = 0; i < panels.size(); ++i) {
+            const SDL_Rect& r = panels[i].rect;
+            if (panels[i].beat != int(i)) walked = false;
+            if (r.y != panels[0].rect.y || r.h != panels[0].rect.h || r.w < 14) walked = false;
+            if (i && r.x <= panels[i - 1].rect.x + panels[i - 1].rect.w) walked = false;
+        }
+        check("the bars are the beats in order, in one row of the same height", walked);
+        check("  together they are as wide as the panel",
+              panels[0].rect.x == meter.x &&
+              panels.back().rect.x + panels.back().rect.w == meter.x + meter.w);
+        check("  they sit under the bars of the two numbers and above START",
+              panels[0].rect.y > meter.y + meter.h &&
+              panels[0].rect.y + panels[0].rect.h < tool_bands(ui)[3].y);
+    }
 
     // The bottom panel is part of the window, not of the band Tab swaps: Load,
     // Practice and Settings keep their place and keep answering the mouse.
@@ -424,6 +472,75 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     ui.run(0.1);
     bar_agrees(ui, Ui::kRowMetroBeats, "the meter bar says what the meter says");
 
+    // The bars under the sliders are the meter drawn out, so a new meter is a new
+    // number of bars, and a bar of one beat is as wide as the panel.
+    check("seven beats, seven bars", ui.tool_panels().size() == 7);
+    click(tool_bands(ui)[2]);
+    type("1");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    check("one beat, one bar filling the panel",
+          ui.tool_panels().size() == 1 &&
+          ui.tool_panels()[0].rect.w == slider_for(ui, Ui::kRowMetroBeats).track.w);
+    click(tool_bands(ui)[2]);
+    type("13");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    check("thirteen beats, thirteen bars, none of them narrow",
+          ui.tool_panels().size() == 13 && ui.tool_panels()[0].rect.w >= 14);
+    click(tool_bands(ui)[2]);
+    type("7");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+
+    // 'half' and 'double' beside the tempo's number are the octave below and the octave
+    // above in one press, which is the answer to a tempo read an octave out.  Each one is
+    // quiet at the end of the range it would have to run past, so it is not reported as a
+    // thing to click at all.
+    auto box = [&](Ui::Row which) {
+        for (const Ui::OctaveBox& b : ui.tool_boxes())
+            if (b.row == which) {
+                click(b.rect);
+                return true;
+            }
+        return false;
+    };
+    click(tool_bands(ui)[0]);
+    type("120");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    check("both boxes answer in the middle of the range", ui.tool_boxes().size() == 2);
+    check("half takes the tempo an octave down", box(Ui::kRowMetroHalf));
+    check_num("  120 to 60", ui.metro_bpm(), 60);
+    box(Ui::kRowMetroDouble);
+    box(Ui::kRowMetroDouble);
+    check_num("double takes it back, and past where it started", ui.metro_bpm(), 240);
+    click(tool_bands(ui)[0]);
+    type("250");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    check("double goes quiet at the top of the range", !box(Ui::kRowMetroDouble));
+    check_num("  and the tempo stays put", ui.metro_bpm(), kMaxMetroBpm);
+    check("half still answers there", box(Ui::kRowMetroHalf));
+    check_num("  250 to 125", ui.metro_bpm(), 125);
+    click(tool_bands(ui)[0]);
+    type("30");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    check("half goes quiet at the bottom", !box(Ui::kRowMetroHalf));
+    check("double still answers there", box(Ui::kRowMetroDouble));
+    check_num("  30 to 60", ui.metro_bpm(), 60);
+    click(tool_bands(ui)[0]);
+    type("101");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    box(Ui::kRowMetroHalf);
+    check_num("an odd tempo halves to the nearest whole beat", ui.metro_bpm(), 51);
+    click(tool_bands(ui)[0]);
+    type("120");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+
     // A running metronome takes a new number on, it is not restarted by it.
     settings.set_metro_bpm(120);
     ui.run(0.2);
@@ -535,6 +652,32 @@ static void test_no_file(Ui& ui, Metronome& metro) {
     push_key(SDLK_SPACE);
     ui.run(0.1);
     check("Space stops it there too", !metro.running());
+
+    // The bars under the sliders belong to the click: none of them lit while it is
+    // stopped, and while it runs the lit bar is the beat whose click is being sounded,
+    // so the light walks along the row at the tempo and returns to the first bar at the
+    // start of every bar.
+    check("no bar is lit while the click is stopped", ui.lit_beat() < 0);
+    push_click(start.x, start.y);
+    ui.run(0.1);
+    const int beats = ui.metro_beats();
+    std::set<int> lit;
+    bool along_the_row = true;
+    for (int i = 0; i < 4 * (metro.sample_rate() / int(block)); ++i) {
+        metro.render(frames.data(), block);
+        const int beat = ui.lit_beat();
+        if (beat >= 0) {
+            if (beat >= beats) along_the_row = false;
+            lit.insert(beat);
+        }
+        if (i % 20 == 0)
+            ui.run(0.01);  // drawn while it runs, the way the window draws it
+    }
+    check("the lit bar is one of the bars while it runs", along_the_row);
+    check("  every beat in the bar gets its own light", lit.size() == size_t(beats));
+    push_key(SDLK_SPACE);
+    ui.run(0.1);
+    check("  and none is left lit when it is stopped", ui.lit_beat() < 0);
 
     // With the band open Space is the START button's key rather than play/pause, which
     // is the only way to start the click from the keyboard at all.
@@ -770,11 +913,15 @@ static void test_song_bpm(const std::string& data) {
     // What the loader builds for `kit_path`, so one harness can open either a real file or
     // a kit at a tempo the checks know.
     double synth_bpm = 128.0;
+    double synth_seconds = 12.0;
+    double synth_delay = 0.0;  // silence in front of the kit, to put it further into a song
     auto loader = [&](const std::string& p, std::string& error) -> Player* {
         AudioData decoded;
         if (p == kit_path) {
             static const int bar8[8] = {1 | 4, 4, 2 | 4, 4, 1 | 4, 4, 2 | 4, 4};
-            decoded.samples = kit(synth_bpm, 12.0, 4, 8, bar8);
+            decoded.samples = kit(synth_bpm, synth_seconds, 4, 8, bar8);
+            decoded.samples.insert(decoded.samples.begin(),
+                                   static_cast<size_t>(synth_delay * kKitRate), 0.0f);
             decoded.sample_rate = kKitRate;
             decoded.channels = 1;
         } else {
@@ -797,8 +944,10 @@ static void test_song_bpm(const std::string& data) {
     ui.set_metronome(&metro);
     ui.set_loader(loader);
 
-    auto open_kit = [&](double bpm) {
+    auto open_kit = [&](double bpm, double seconds = 12.0, double delay = 0.0) {
         synth_bpm = bpm;
+        synth_seconds = seconds;
+        synth_delay = delay;
         std::string error;
         const bool opened = ui.open_file(kit_path, error);
         if (opened)
@@ -843,6 +992,23 @@ static void test_song_bpm(const std::string& data) {
     ui.run(0.2);
     read_it();
     check_num("  and at a lower one it reads the other grain", settings.metro_bpm(), 96);
+
+    // A song that only starts keeping time later on is read a piece at a time, so a kit
+    // dropped 30 s into a silent song is still found - and the reading says which piece of
+    // the song it came from.  A kit from the first second says no place at all.
+    check("a 12s kit 30 s into a silent song opens", open_kit(128.0, 12.0, 30.0));
+    settings.set_metro_bpm(100);
+    ui.run(0.2);
+    read_it();
+    check_num("  a kit 30 s into a quiet song is found anyway", settings.metro_bpm(), 128);
+    check("  the reading names the part it came from", ui.song_bpm_span() == " at 0:30");
+    check("  and still starts nothing", !metro.running() && !player->is_playing());
+    check("the same kit from the first second opens", open_kit(128.0, 12.0, 0.0));
+    settings.set_metro_bpm(100);
+    ui.run(0.2);
+    read_it();
+    check_num("  it is read from where it starts", settings.metro_bpm(), 128);
+    check("  and a reading from the start names no place", ui.song_bpm_span().empty());
 
     // A song with no beat in it is no answer: the number stays exactly where it was.
     settings.set_metro_bpm(111);

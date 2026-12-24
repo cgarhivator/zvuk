@@ -159,6 +159,11 @@ public:
         kRowMetroTap,
         kRowMetroRun,
         kRowMetroDetect,
+        // The boxes that flank the tempo's number and move it by a whole octave, which
+        // is what a striking that marks at two grains leaves open.  They are buttons
+        // rather than numbers: no bounds of their own, nothing to type into.
+        kRowMetroHalf,
+        kRowMetroDouble,
     };
     bool settings_open() const { return show_settings_; }
     bool help_open() const { return show_help_; }
@@ -180,6 +185,13 @@ public:
     // The last reading 'Get song BPM' made, for the line under the buttons and for
     // a harness: the tempo it measured, and the octave of it it did not keep.
     const TempoGuess& song_bpm() const { return song_bpm_; }
+    // Where in the song that reading was measured from, as the footer words it (" at
+    // 1:00"), or empty when it came from the start of what was asked to be read.
+    const std::string& song_bpm_span() const { return song_bpm_span_; }
+    // Which beat of the bar is lit: the beat the click is sounding right now, or -1
+    // when it is not sounding one.  The bars under the beats number are indicators,
+    // and this is what they follow.
+    int lit_beat() const;
     // Asked to quit, and where the button that asks for it sits: the 'X' in the
     // waveform's top-right corner, recorded by draw() and hit by the mouse.
     bool quitting() const { return quitting_; }
@@ -254,10 +266,37 @@ public:
         return out;
     }
 
+    // The 'half' and 'double' boxes drawn beside the tempo's number, in the order they
+    // sit left to right.  They are reported apart from tool_rows() because they are not
+    // numbers: no range of their own, nothing to type into.
+    struct OctaveBox {
+        SDL_Rect rect;
+        Row row;
+    };
+    std::vector<OctaveBox> tool_boxes() const {
+        std::vector<OctaveBox> out;
+        for (const HitBox& hit : hit_boxes_)
+            out.push_back({hit.rect, hit.row});
+        return out;
+    }
+
+    // The row of bars the tools panel draws under the sliders: one bar per beat in a
+    // bar, in beat order, each saying which beat it stands for (0-based, the numbering
+    // Metronome::last_beat() reports).  The bar of the beat that just sounded is the
+    // bright one, which is what makes the light travel along the row while the click
+    // runs; none of them is lit while it is stopped.
+    struct BeatPanel {
+        SDL_Rect rect;
+        int beat;
+    };
+    const std::vector<BeatPanel>& tool_panels() const { return tool_panels_; }
+
 private:
     void init(const std::string& title);
     // The tools panel's rows are the tail of the Row enum, so a recorded hit
     // belongs to the settings panel when it is not one of them.
+    // Half and double count as tools rows for the hit-test, though they are not in
+    // tool_rows(): that is the panel's rows that hold numbers.
     static bool is_tools_row(Row row) { return row >= kRowMetroBpm; }
     // A slider's track, and the range its left end and right end stand for: what a
     // click or a drag along it is measured against.
@@ -334,6 +373,7 @@ private:
     // the place of is the one it names as 'was'.
     TempoGuess song_bpm_;
     int song_bpm_was_ = 0;
+    std::string song_bpm_span_;  // " at 1:00", or empty when the reading came from the start
     std::string title_;  // window-title suffix when no file is loaded
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
@@ -381,6 +421,14 @@ private:
     std::vector<HitRow> hit_rows_;
     std::vector<HitStep> hit_steps_;
     std::vector<HitSlider> hit_sliders_;
+    // The 'half' and 'double' boxes drawn beside the tempo's number, recorded the same
+    // way the [-] [+] boxes are and read before it: they sit inside the number's band.
+    struct HitBox {
+        SDL_Rect rect;
+        Row row;
+    };
+    std::vector<HitBox> hit_boxes_;
+    std::vector<BeatPanel> tool_panels_;
     // A slider being dragged: which row its track belongs to, and the track's own x
     // and width, so a motion event can be turned back into a number.  drag_row_ is
     // -1 between presses.
@@ -403,6 +451,7 @@ private:
     void commit_edit();
     void cancel_edit();
     void step_number(Row row, int delta);
+    void scale_bpm(double factor);  // 'half' and 'double', kept inside the row's bounds
     // The bounds a typed number is clamped to, the value the row holds now, and
     // the settings call that records a new one.
     int row_min(Row row) const;

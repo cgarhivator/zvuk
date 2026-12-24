@@ -106,6 +106,11 @@ public:
     // UI does not need them.
     unsigned long clicks() const { return clicks_.load(std::memory_order_relaxed); }
 
+    // Which beat in the bar the last of those clicks was: 0 for the accented beat, so a UI
+    // element that lights per beat knows which one to light without timing anything.  -1
+    // when no click has been placed since start(), which is how 'not running' looks.
+    int last_beat() const { return last_beat_.load(std::memory_order_relaxed); }
+
 private:
     void build_clicks();
     void reset_clock();
@@ -121,6 +126,7 @@ private:
     // tempo on the audio thread, so the grid below stays single-threaded.
     std::atomic<bool> realign_{false};
     std::atomic<unsigned long> clicks_{0};
+    std::atomic<int> last_beat_{-1};
 
     // The practice ladder, read once per bar by render(): the step it adds, the
     // tempo it started from, and which bar is playing.  Only render() advances

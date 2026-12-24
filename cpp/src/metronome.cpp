@@ -87,6 +87,7 @@ void Metronome::reset_clock() {
     beat_index_ = 0;
     tail_.clear();
     clicks_.store(0, std::memory_order_relaxed);
+    last_beat_.store(-1, std::memory_order_relaxed);
 }
 
 void Metronome::set_bpm(int bpm) {
@@ -283,6 +284,9 @@ unsigned int Metronome::render(float* out, unsigned int frames) {
         // next buffer's first.
         tail_.assign(click.begin() + static_cast<long long>(last - at), click.end());
         clicks_.fetch_add(1, std::memory_order_relaxed);
+        // Which beat in the bar this click was, taken before 'beat_index_' moves on below,
+        // so 0 is the accented beat the UI paints green.
+        last_beat_.store(beat_index_, std::memory_order_relaxed);
         // The next beat is one period of the bar this one is in away, so a bar of N
         // beats is N of those and its span does not shrink when the ladder steps up:
         // a new tempo starts at the next bar's downbeat rather than eating a quarter

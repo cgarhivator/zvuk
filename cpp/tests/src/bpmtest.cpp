@@ -174,6 +174,90 @@ void expect_no_tempo(const std::string& name, const std::vector<float>& buf, dou
     ok(name + ": no tempo, as it should be");
 }
 
+// -------------------------------------------------------------------- reading a song in pieces
+
+// Parts of one song laid end to end, which is what a file that only starts keeping time later
+// on is.
+std::vector<float> joined(std::initializer_list<std::vector<float>> parts) {
+    std::vector<float> all;
+    for (const std::vector<float>& part : parts)
+        all.insert(all.end(), part.begin(), part.end());
+    return all;
+}
+
+std::vector<float> silent(double seconds) {
+    return std::vector<float>(static_cast<size_t>(seconds * kRate), 0.0f);
+}
+
+std::vector<float> quieter(std::vector<float> buf, double gain) {
+    for (float& v : buf)
+        v = static_cast<float>(v * gain);
+    return buf;
+}
+
+// Held tone: not a beat, and a thing a song can have in front of its beat.
+std::vector<float> hum(double seconds, double freq, double amp) {
+    std::vector<float> buf(static_cast<size_t>(seconds * kRate), 0.0f);
+    add_drone(buf, freq, amp);
+    return buf;
+}
+
+// The song read a piece at a time, as the button beside START reads it.  'want_start' is where
+// in the song the piece that answered began.
+void expect_scan(const std::string& name, const std::vector<float>& buf, double want,
+                 double want_start, double tol = 1.0, double min_confidence = 0.0,
+                 double preferred = 120.0, double want_alternate = -1.0) {
+    label(name, want);
+    const TempoSpanGuess found = estimate_bpm_across_song(buf, kRate, 0.0, preferred);
+    const TempoGuess& g = found.guess;
+    if (g.bpm <= 0.0) {
+        fail(name + ": read no tempo, wanted " + std::to_string(want));
+        return;
+    }
+    if (std::fabs(g.bpm - want) > tol) {
+        fail(name + ": read " + std::to_string(g.bpm) + " BPM, wanted " + std::to_string(want) +
+             " +- " + std::to_string(tol));
+        return;
+    }
+    if (std::fabs(found.start_seconds - want_start) > 1.0) {
+        fail(name + ": answered from " + std::to_string(found.start_seconds) +
+             " s into the song, wanted it from " + std::to_string(want_start) + " s");
+        return;
+    }
+    if (g.confidence < min_confidence) {
+        fail(name + ": confidence " + std::to_string(g.confidence) + " below " +
+             std::to_string(min_confidence) + " at the right tempo");
+        return;
+    }
+    const double other = alternate_of(g);
+    if (want_alternate == 0.0 && other != 0.0) {
+        fail(name + ": names " + g.alternate + " where the striking says one tempo only");
+        return;
+    }
+    if (want_alternate > 0.0 && std::fabs(other - want_alternate) > 0.5) {
+        fail(name + ": names " + std::to_string(other) + ", wanted the reading near " +
+             std::to_string(want_alternate));
+        return;
+    }
+    char line[160];
+    std::snprintf(line, sizeof line, "%s: %.0f BPM%s from %.0f s, confidence %.2f", name.c_str(),
+                  g.bpm, g.alternate.empty() ? "" : (" (or " + g.alternate + ")").c_str(),
+                  found.start_seconds, g.confidence);
+    ok(line);
+}
+
+void expect_no_scan(const std::string& name, const std::vector<float>& buf,
+                    double preferred = 120.0) {
+    label(name, 0.0);
+    const TempoSpanGuess found = estimate_bpm_across_song(buf, kRate, 0.0, preferred);
+    if (found.guess.bpm > 0.0) {
+        fail(name + ": invented " + std::to_string(found.guess.bpm) +
+             " BPM where no piece of the song keeps time");
+        return;
+    }
+    ok(name + ": no tempo anywhere in the song, as it should be");
+}
+
 // --------------------------------------------------------------------- real fixtures
 
 void check_file(const std::string& path) {
@@ -470,6 +554,62 @@ int main(int argc, char** argv) {
         expect_no_tempo("a 90 BPM bar of kicks only, struck a little off",
                         struck(90.0, 12.0, 4, 4, sparse, 0.15));
     }
+
+    // A song read in pieces: what the button beside START does with a file that has an intro,
+    // a break or a quiet stretch in front of the part that keeps time.  Each 30 s piece is read
+    // and the most convincing piece wins, the earliest when two are equally convincing, so a
+    // song that keeps one tempo is credited to its first piece.
+    expect_scan("silence for half a minute, then a kit",
+                joined({silent(30.0), kit(128.0, 12.0, 4, 8, bar8)}), 128.0, 30.0, 1.0, 0.30);
+    expect_scan("  the same song, asked at 100 BPM",
+                joined({silent(30.0), kit(128.0, 12.0, 4, 8, bar8)}), 128.0, 30.0, 1.0, 0.30,
+                100.0);
+    expect_scan("a held intro, then a 128 BPM kit",
+                joined({hum(45.0, 110.0, 0.3), kit(128.0, 30.0, 4, 8, bar8)}), 128.0, 30.0, 1.0,
+                0.30);
+    {
+        // One tempo throughout: the pieces agree, so the answer is credited to the first of them
+        // rather than to whichever happened to measure a hair better.
+        expect_scan("a 96 BPM kit that runs past its second window",
+                    kit(96.0, 62.0, 4, 8, bar8), 96.0, 0.0, 1.0, 0.30);
+        expect_scan("a 128 BPM kit, a break, and the kit again",
+                    joined({kit(128.0, 60.0, 4, 8, bar8), silent(30.0),
+                            kit(128.0, 30.0, 4, 8, bar8)}),
+                    128.0, 0.0, 1.0, 0.30);
+        // A break that does not land on a piece boundary makes the piece spanning it the most
+        // convincing of them all, and that is the piece the answer is credited from.  The tempo it
+        // reads is the same either way.
+        expect_scan("  the same song when the break does not land on a piece boundary",
+                    joined({kit(128.0, 62.0, 4, 8, bar8), silent(10.0),
+                            kit(128.0, 62.0, 4, 8, bar8)}),
+                    128.0, 60.0, 1.0, 0.30);
+        // Which piece is believed does not depend on how loudly it was recorded: the quiet half
+        // reads as convincingly as the loud one, in either order.
+        expect_scan("the same kit twice, the second a fifth as loud",
+                    joined({kit(128.0, 30.0, 4, 8, bar8),
+                            quieter(kit(128.0, 30.0, 4, 8, bar8), 0.2)}), 128.0, 0.0, 1.0, 0.30);
+        expect_scan("  the quiet half first",
+                    joined({quieter(kit(128.0, 30.0, 4, 8, bar8), 0.2),
+                            kit(128.0, 30.0, 4, 8, bar8)}), 128.0, 0.0, 1.0, 0.30);
+        expect_scan("a kit shorter than a window", kit(96.0, 20.0, 4, 8, bar8), 96.0, 0.0, 1.0,
+                    0.30);
+    }
+    {
+        // A song that changes tempo is answered by the piece that reads most certainly, and the
+        // other tempo is only ever named as an octave of that piece.  Two minutes here, one
+        // minute at 96 BPM and one at 128: the 96 BPM minute reads more convincingly, so it is
+        // the answer, and the 128 BPM minute is not reported at all.
+        const std::vector<float> song =
+            joined({kit(96.0, 62.0, 4, 8, bar8), kit(128.0, 62.0, 4, 8, bar8)});
+        expect_scan("a 96 BPM minute then a 128 BPM minute", song, 96.0, 0.0, 1.0, 0.60);
+        expect_scan("  the same song, asked at 150 BPM", song, 192.0, 0.0, 1.0, 0.60, 150.0,
+                    96.0);
+    }
+    expect_no_scan("three seconds of a kit", kit(96.0, 3.0, 4, 8, bar8));
+    expect_no_scan("a held tone that never becomes a song", hum(10.0, 440.0, 0.3));
+    expect_no_scan("a song of nothing but silence", silent(60.0));
+    expect_no_scan("a kit just past where the song is read",
+                   joined({silent(250.0), kit(128.0, 12.0, 4, 8, bar8)}));
 
     // Every fixture: a sane, repeatable answer rather than a particular number.
     const std::string folder = file.substr(0, file.find_last_of('/') + 1);
