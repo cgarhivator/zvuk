@@ -1339,15 +1339,13 @@ void Ui::draw_tools_panel() {
     const bool running = metronome_ && metronome_->running();
     const bool has_metro = metronome_ != nullptr;
 
-    // What the two rows say about themselves.  Practice mode makes the tempo row say
-    // something other than the range it covers - it is walking that range a bar at a
-    // time - so the hint beside the number and the line under START follow the switch.
-    // Both stay short on purpose: a panel a third of the window wide clips a long hint
-    // rather than shrinking the text.
+    // What the line under the buttons says.  Practice mode is walking the tempo range a
+    // bar at a time, so that line says what each bar does instead of what the keys do.
+    // It stays short on purpose: a panel a third of the window wide clips a long line
+    // rather than shrinking the text.  The rows themselves no longer say the bounds they
+    // cover - the bars and the steppers say that by going quiet at an end of a range.
     const bool practising = practice_on_;
     const int step_bpm = std::max(1, settings_->practice_step_pct());
-    const std::string bpm_hint = practising ? "+" + std::to_string(step_bpm) + " a bar"
-                                            : std::string("30 to 250");
     const std::string footer_line = running
                                         ? (practising ? "Practice bar " + std::to_string(metronome_->practice_rep()) +
                                                            " at " + std::to_string(metronome_->bpm()) +
@@ -1359,12 +1357,11 @@ void Ui::draw_tools_panel() {
     struct Number {
         Row row;
         const char* label;
-        std::string hint;
         int value;
     };
     const Number numbers[2] = {
-        {kRowMetroBpm, "BPM", bpm_hint, row_value(kRowMetroBpm)},
-        {kRowMetroBeats, "Beats in a bar", "1 to 13", row_value(kRowMetroBeats)},
+        {kRowMetroBpm, "BPM", row_value(kRowMetroBpm)},
+        {kRowMetroBeats, "Beats in a bar", row_value(kRowMetroBeats)},
     };
 
     SDL_Texture* title = text(font_bold_, "--- TOOLS ---", rgb(255, 255, 255));
@@ -1375,9 +1372,9 @@ void Ui::draw_tools_panel() {
     int group_w = 0, group_h = 0;
     measure(group, group_w, group_h);
 
-    // 'Tap tempo' beside the tempo's bar, START (STOP while it is running) under both
-    // bars.  With no metronome to run - no sound card, as in a test - the buttons are
-    // dimmed rather than looking inert.
+    // The three buttons that drive the click: 'Tap tempo', START (STOP while it is
+    // running) and 'Get song BPM'.  With no metronome to run - no sound card, as in a
+    // test - the two that need one are dimmed rather than looking inert.
     SDL_Texture* tap = text(font_bold_, "Tap tempo",
                             has_metro ? rgb(120, 180, 255) : rgb(70, 90, 130));
     int tap_w = 0, tap_h = 0;
@@ -1427,14 +1424,15 @@ void Ui::draw_tools_panel() {
     // The panel's rhythm, and the width each column needs.  The bars take whatever the
     // panel has left over, so the panel is as tall as its own texts ask for.
     const int pad_x = 14;
-    const int title_y = 14;
-    const int group_gap = 12;
-    const int block_gap = 14;  // one number's bar to the next number's label
-    const int bar_gap = 8;     // a number to the bar under it
+    const int title_y = 18;
+    const int group_gap = 16;
+    const int block_gap = 22;  // one number's bar to the next number's label
+    const int bar_gap = 12;    // a number to the bar under it
     const int bar_h = 16;
-    const int button_pad_x = 12, button_pad_y = 6;
-    const int run_gap = 20;
-    const int footer_gap = 12;
+    const int button_pad_x = 12, button_pad_y = 8;
+    const int run_gap = 34;
+    const int beat_row_gap = 12;  // the beat light row to the beat panels under it
+    const int footer_gap = 16;
     const int step_gap = 18;
 
     // 'half' and 'double': the two words that move the click between the octaves a
@@ -1443,17 +1441,22 @@ void Ui::draw_tools_panel() {
     int half_w = 0, double_w = 0, line_h = 0;
     measure(text(font_bold_, "half", rgb(120, 180, 255)), half_w, line_h);
     measure(text(font_bold_, "double", rgb(120, 180, 255)), double_w, line_h);
-    const int flank_gap = 10;
+    const int half_box_w = half_w + 2 * button_pad_x;
+    const int double_box_w = double_w + 2 * button_pad_x;
+    const int wide_flank_gap = 22;   // room an octave box keeps to the number beside it
+    const int tight_flank_gap = 12;  // ... in a panel too narrow to give it that much
 
-    int label_w = 0, value_w = 0, hint_w = 0;
+    // A number is measured at its widest, not at the value it happens to be holding: the
+    // panel keeps the same place on screen whatever the tempo currently reads, which is what
+    // makes a bar and its steppers stay where the mouse that is on them expects them.
+    int label_w = 0, value_w = 0;
     for (const Number& n : numbers) {
         int w, h;
         measure(text(font_bold_, n.label, rgb(90, 180, 255)), w, h);
         label_w = std::max(label_w, w);
-        measure(text(font_bold_, number_text(n.row, n.value).c_str(), number_color(n.row)), w, h);
+        const std::string widest = number_text(n.row, row_max(n.row));
+        measure(text(font_bold_, widest.c_str(), number_color(n.row)), w, h);
         value_w = std::max(value_w, w);
-        measure(text(font_, n.hint, rgb(150, 150, 150)), w, h);
-        hint_w = std::max(hint_w, w);
         line_h = std::max(line_h, h);
     }
     if (line_h <= 0)
@@ -1467,20 +1470,29 @@ void Ui::draw_tools_panel() {
     }
     const int controls_w = 2 * step_w + step_gap;
 
-    const int tap_band_h = std::max(bar_h, tap_h + 2 * button_pad_y);
-    const int run_band_h = std::max(run_h, detect_h) + 2 * button_pad_y;
-    const int panels_h = line_h;  // one bar per beat, as high as the numbers beside them
+    const int run_band_h = std::max(std::max(run_h, detect_h), tap_h) + 2 * button_pad_y;
+    const int beat_panels_h = 4 * line_h;  // the beat panels stand four text rows tall
     const int bpm_line_h = bpm_h > 0 ? 4 + bpm_h : 0;
     const int natural_h = title_y + title_h + group_gap + group_h + block_gap +
-                          2 * (line_h + bar_gap + tap_band_h + block_gap) + panels_h + block_gap +
-                          run_gap + run_band_h + footer_gap + footer_h + bpm_line_h + title_y;
+                          2 * (line_h + bar_gap + block_gap) + bar_h + beat_row_gap +
+                          beat_panels_h + block_gap + run_gap + run_band_h + footer_gap +
+                          footer_h + bpm_line_h + title_y;
 
-    int box_w = width_ * 2 / 5;  // two fifths: room for the octave boxes beside the tempo
-    if (box_w < 380)
-        box_w = 380;  // ...never so narrow that a row's own texts overlap
+    // A third of the window: room for the tempo's row - its label, 'half', the number,
+    // 'double' and the two steppers - standing side by side, which is what it takes.
+    const int row_w = label_w + 12 + half_box_w + tight_flank_gap + value_w + tight_flank_gap +
+                      double_box_w + 6 + controls_w + 2 * pad_x;
+    int box_w = width_ / 3;
+    if (box_w < row_w)
+        box_w = row_w;  // ...never so narrow that a row's own texts overlap
     if (box_w > width_ - 20)
         box_w = std::max(160, width_ - 20);  // ...never wider than the window allows
     const int box_h = std::min(natural_h, std::max(140, wf_height - 12));
+    // A window shorter than the rows give up the beat panels first: they are the one part of
+    // the panel that is only showing you what the bars above already say.  They shrink to the
+    // height of a number's row before anything else in the panel is crowded.
+    const int panels_h =
+        std::max(line_h, beat_panels_h - std::max(0, natural_h - box_h));
     const int box_x = (width_ - box_w) / 2;
     const int box_y = std::max(6, (wf_height - box_h) / 2);
 
@@ -1511,8 +1523,11 @@ void Ui::draw_tools_panel() {
     const int content_w = box_w - 2 * pad_x;
     const int controls_x = content_x + content_w - controls_w;
     const int value_x = content_x + label_w + 12;
-    const int hint_x = controls_x - 10 - hint_w;
-    const int hint_room = std::max(0, hint_x - (value_x + value_w + 10));
+    // What the gaps between the octave boxes and the number can be: as much as the panel
+    // can spare, which is the full room at a comfortable width, and never less than the
+    // little that is left in a narrow one.
+    const int flank_room = controls_x - 6 - value_x - half_box_w - value_w - double_box_w;
+    const int flank_gap = std::max(tight_flank_gap, std::min(wide_flank_gap, flank_room / 2));
 
     int y = box_y + title_y + title_h + group_gap;
     if (group && group_h > 0) {
@@ -1528,12 +1543,9 @@ void Ui::draw_tools_panel() {
         SDL_Texture* label = text(font_bold_, n.label, rgb(90, 180, 255));
         SDL_Texture* value = text(font_bold_, number_text(n.row, n.value).c_str(),
                                   number_color(n.row));
-        SDL_Texture* hint = text(font_, n.hint.c_str(), rgb(150, 150, 150));
         int w = 0, h = line_h;
-        int label_own = 0;
         if (label) {
             measure(label, w, h);
-            label_own = w;
             SDL_Rect dst{content_x, y, w, h};
             SDL_RenderCopy(renderer_, label, nullptr, &dst);
         }
@@ -1543,11 +1555,10 @@ void Ui::draw_tools_panel() {
         // floor, 'double' at the top, the way [-] and [+] do.  Both are drawn or neither
         // is, so the number stays centred between its boxes.
         int value_at = value_x, boxes_w = 0;
-        const int half_box_w = half_w + 2 * button_pad_x;
-        const int double_box_w = double_w + 2 * button_pad_x;
-        if (is_bpm && half_w > 0 && double_w > 0 &&
-            value_x + half_box_w + flank_gap + value_w + flank_gap + double_box_w <=
-                controls_x - 6)
+        auto flanks_fit = [&](int gap) {
+            return value_x + half_box_w + gap + value_w + gap + double_box_w <= controls_x - 6;
+        };
+        if (is_bpm && half_w > 0 && double_w > 0 && flanks_fit(flank_gap))
             boxes_w = half_box_w + flank_gap + value_w + flank_gap + double_box_w;
         if (boxes_w > 0)
             value_at = value_x + half_box_w + flank_gap;
@@ -1589,27 +1600,6 @@ void Ui::draw_tools_panel() {
             if (double_live)
                 hit_boxes_.push_back({double_cell, kRowMetroDouble});
         }
-        // The words that explain a number keep to the end of the row, where they always
-        // were, unless the row is too full there: a panel two fifths of the window wide,
-        // or the octave boxes standing in the way, leaves no room beside the steppers.
-        // Then they go into the stretch of the label column instead, which for the three
-        // letter tempo label is room enough for the range it covers.  A hint is clipped to
-        // the room it is given and never shrunk.
-        int own_w = 0, own_h = 0;
-        if (hint)
-            measure(hint, own_w, own_h);
-        int row_hint_x = hint_x, row_hint_room = hint_room;
-        if (hint && own_w > row_hint_room) {
-            row_hint_x = content_x + label_own + 12;
-            row_hint_room = std::max(0, value_x - 6 - row_hint_x);
-        }
-        if (hint && row_hint_room > 0) {
-            const int room = std::min(own_w, row_hint_room);
-            SDL_Rect src{0, 0, room, own_h};
-            SDL_Rect dst{row_hint_x, y, room, own_h};
-            SDL_RenderCopy(renderer_, hint, &src, &dst);  // clipped, never scaled
-        }
-
         // [-] and [+], the same boxes and the same dimming at the end of a range as the
         // settings rows use.  The clickable band stops short of them: pressing a stepper
         // is not also a click on the number, and a click on the number types it in.
@@ -1651,9 +1641,9 @@ void Ui::draw_tools_panel() {
         y += line_h;
 
         // The bar: the filled part reaches the value's own place on it, so the bar says
-        // what the number says.  'Tap tempo' sits to the right of the tempo's bar.
-        const int button_w = is_bpm && tap_w > 0 ? tap_w + 2 * button_pad_x : 0;
-        const int track_w = std::max(40, content_w - (button_w > 0 ? button_w + 12 : 0));
+        // what the number says.  It has the whole row to itself now the tap button moved
+        // down beside START.
+        const int track_w = content_w;
         SDL_Rect track{content_x, y + bar_gap, track_w, bar_h};
         SDL_SetRenderDrawColor(renderer_, 38, 42, 52, 255);
         SDL_RenderFillRect(renderer_, &track);
@@ -1673,38 +1663,17 @@ void Ui::draw_tools_panel() {
         SDL_RenderDrawRect(renderer_, &track);
         hit_sliders_.push_back({track, fill, n.row, min, max});
 
-        if (button_w > 0) {
-            const SDL_Color btn_fill = has_metro ? rgb(34, 42, 60) : rgb(28, 30, 36);
-            const SDL_Color btn_edge = has_metro ? rgb(90, 130, 200) : rgb(60, 66, 80);
-            SDL_Rect btn{content_x + track_w + 12, y + bar_gap, button_w, tap_band_h};
-            SDL_SetRenderDrawColor(renderer_, btn_fill.r, btn_fill.g, btn_fill.b, 255);
-            SDL_RenderFillRect(renderer_, &btn);
-            SDL_SetRenderDrawColor(renderer_, btn_edge.r, btn_edge.g, btn_edge.b, 255);
-            SDL_Rect border[4] = {
-                {btn.x, btn.y, btn.w, 1},
-                {btn.x, btn.y + btn.h - 1, btn.w, 1},
-                {btn.x, btn.y, 1, btn.h},
-                {btn.x + btn.w - 1, btn.y, 1, btn.h},
-            };
-            for (const SDL_Rect& r : border)
-                SDL_RenderFillRect(renderer_, &r);
-            if (tap) {
-                const int room = std::min(tap_w, btn.w - 2);
-                SDL_Rect src{0, 0, std::max(1, room), tap_h};
-                SDL_Rect dst{btn.x + (btn.w - room) / 2, btn.y + button_pad_y,
-                             std::max(1, room), tap_h};
-                SDL_RenderCopy(renderer_, tap, &src, &dst);
-            }
-            hit_rows_.push_back({btn, kRowMetroTap});
-        }
-        y += tap_band_h + bar_gap + block_gap;
+        y += line_h + bar_gap + block_gap;
     }
 
-    // The beats as bars, one per beat, filling the panel's width in beat order: a bar
-    // lights for the beat whose click just sounded, so the light travels along the row at
-    // the tempo the click runs at and the bar the click is counting becomes visible.  The
-    // first bar is green because its click sounds different from the rest; the others are
-    // the grey of the bars they sit under.  While the click is stopped none is lit.
+    // The beats twice over, one row per beat in beat order across the panel's width.  The
+    // thin row is the travelling light: a bar lights for the beat whose click just sounded,
+    // so the light moves along the row at the tempo the click runs at and the bar the click
+    // is counting becomes visible.  The row under it is the same beats as tall panels, each
+    // carrying the number of the beat it stands for, which is what the lit bar above it is
+    // telling you the name of.  The first beat is green because its click sounds different
+    // from the rest; the others are the grey of the bars they sit under.  While the click is
+    // stopped none is lit.
     const int beats = std::max(1, row_value(kRowMetroBeats));
     const int panel_gap = 6;
     const int panel_room = std::max(0, content_w - (beats - 1) * panel_gap);
@@ -1712,10 +1681,9 @@ void Ui::draw_tools_panel() {
     const int panel_extra = panel_room - panel_base * beats;
     const int sounding = lit_beat();
     if (panel_base >= 14) {
-        int px = content_x;
-        for (int b = 0; b < beats; ++b) {
+        const auto beat_cell = [&](int x, int w, int row_y, int cell_h, int b,
+                                   const char* number) {
             const bool lit = b == sounding;
-            SDL_Rect panel{px, y, panel_base + (b < panel_extra ? 1 : 0), panels_h};
             SDL_Color fill = rgb(38, 42, 52), edge = rgb(90, 100, 120);
             if (lit) {
                 fill = b == 0 ? rgb(60, 200, 120) : rgb(150, 158, 172);
@@ -1724,42 +1692,93 @@ void Ui::draw_tools_panel() {
                 fill = rgb(24, 44, 32);
                 edge = rgb(70, 150, 105);
             }
+            SDL_Rect cell{x, row_y, w, cell_h};
             SDL_SetRenderDrawColor(renderer_, fill.r, fill.g, fill.b, 255);
-            SDL_RenderFillRect(renderer_, &panel);
+            SDL_RenderFillRect(renderer_, &cell);
             SDL_SetRenderDrawColor(renderer_, edge.r, edge.g, edge.b, 255);
-            SDL_RenderDrawRect(renderer_, &panel);
-            // Which beat the bar stands for, inside it when the bar is wide enough to hold it.
-            SDL_Texture* digit = text(font_bold_, std::to_string(b + 1),
+            SDL_RenderDrawRect(renderer_, &cell);
+            if (!number)
+                return;
+            // The beat's number, inside the panel when the panel is wide and tall enough.
+            SDL_Texture* digit = text(font_bold_, number,
                                       lit ? rgb(255, 255, 255) : rgb(150, 150, 150));
-            if (digit) {
-                int dw = 0, dh = 0;
-                measure(digit, dw, dh);
-                if (dw + 6 <= panel.w) {
-                    SDL_Rect dst{panel.x + (panel.w - dw) / 2, panel.y + (panel.h - dh) / 2,
-                                 dw, dh};
-                    SDL_RenderCopy(renderer_, digit, nullptr, &dst);
-                }
-            }
-            tool_panels_.push_back({panel, b});
-            px += panel.w + panel_gap;
+            if (!digit)
+                return;
+            int dw = 0, dh = 0;
+            measure(digit, dw, dh);
+            if (dw + 6 > cell.w || dh + 8 > cell.h)
+                return;
+            SDL_Rect dst{cell.x + (cell.w - dw) / 2, cell.y + (cell.h - dh) / 2, dw, dh};
+            SDL_RenderCopy(renderer_, digit, nullptr, &dst);
+        };
+
+        int px = content_x;
+        for (int b = 0; b < beats; ++b) {
+            const int w = panel_base + (b < panel_extra ? 1 : 0);
+            beat_cell(px, w, y, bar_h, b, nullptr);
+            px += w + panel_gap;
+        }
+        y += bar_h + beat_row_gap;
+
+        px = content_x;
+        for (int b = 0; b < beats; ++b) {
+            const int w = panel_base + (b < panel_extra ? 1 : 0);
+            beat_cell(px, w, y, panels_h, b, std::to_string(b + 1).c_str());
+            tool_panels_.push_back({SDL_Rect{px, y, w, panels_h}, b});
+            px += w + panel_gap;
         }
         y += panels_h + block_gap;
     }
 
-    // START / STOP and 'Get song BPM' on one row under the bars: START keeps the width and
-    // the place it had, the measuring button sits to its right, and the pair is centred as
-    // a unit when the panel is wide enough for both at their own widths.  Neither button
-    // dims with the other's business: START dims with no sound card to run the click on,
-    // the measuring button with no file to read a tempo out of.
+    // 'Tap tempo', START / STOP and 'Get song BPM' on one row under the beat panels: 'Tap
+    // tempo' to the left of START because its taps feed the number the click runs at, START
+    // keeping the width and the place it had, the measuring button to its right, and the
+    // three centred as a unit when the panel is wide enough for them at their own widths.
+    // No button dims with another's business: START dims with no sound card to run the click
+    // on, 'Tap tempo' with no metronome to feed, the measuring button with no file to read a
+    // tempo out of.  Where the row is too narrow for all three, START and the tap button keep
+    // their own widths and the measuring button takes whatever is left, its words clipped.
     int buttons_bottom = y - block_gap + run_gap;
     if (run_w > 0) {
         const int band_gap = 12;
         const int btn_w = std::min(run_w + 2 * button_pad_x, content_w);
-        const int pair_w = std::min(btn_w + band_gap + detect_w + 2 * button_pad_x, content_w);
-        const int detect_band_w = std::max(1, pair_w - btn_w - band_gap);
-        const int band_x = box_x + (box_w - pair_w) / 2;
-        SDL_Rect btn{band_x, y - block_gap + run_gap, btn_w, run_band_h};
-        SDL_Rect detect_btn{btn.x + btn_w + band_gap, btn.y, detect_band_w, run_band_h};
+        const int tap_band_w = tap_w > 0 ? std::min(tap_w + 2 * button_pad_x, content_w) : 0;
+        const int own_w = btn_w + band_gap + detect_w + 2 * button_pad_x +
+                          (tap_band_w > 0 ? band_gap + tap_band_w : 0);
+        const int button_row_w = std::min(own_w, content_w);
+        const int detect_band_w =
+            std::max(1, button_row_w - btn_w - band_gap -
+                            (tap_band_w > 0 ? band_gap + tap_band_w : 0));
+        const int band_x = box_x + (box_w - button_row_w) / 2;
+        const int band_y = y - block_gap + run_gap;
+        SDL_Rect tap_band{band_x, band_y, tap_band_w, run_band_h};
+        SDL_Rect btn{band_x + (tap_band_w > 0 ? tap_band_w + band_gap : 0), band_y, btn_w,
+                     run_band_h};
+        SDL_Rect detect_btn{btn.x + btn_w + band_gap, band_y, detect_band_w, run_band_h};
+
+        const SDL_Color tap_fill = has_metro ? rgb(34, 42, 60) : rgb(28, 30, 36);
+        const SDL_Color tap_edge = has_metro ? rgb(90, 130, 200) : rgb(60, 66, 80);
+        if (tap_band_w > 0) {
+            SDL_SetRenderDrawColor(renderer_, tap_fill.r, tap_fill.g, tap_fill.b, 255);
+            SDL_RenderFillRect(renderer_, &tap_band);
+            SDL_SetRenderDrawColor(renderer_, tap_edge.r, tap_edge.g, tap_edge.b, 255);
+            SDL_Rect tap_border[4] = {
+                {tap_band.x, tap_band.y, tap_band.w, 1},
+                {tap_band.x, tap_band.y + tap_band.h - 1, tap_band.w, 1},
+                {tap_band.x, tap_band.y, 1, tap_band.h},
+                {tap_band.x + tap_band.w - 1, tap_band.y, 1, tap_band.h},
+            };
+            for (const SDL_Rect& r : tap_border)
+                SDL_RenderFillRect(renderer_, &r);
+            if (tap) {
+                const int room = std::min(tap_w, tap_band.w - 2);
+                SDL_Rect src{0, 0, std::max(1, room), tap_h};
+                SDL_Rect dst{tap_band.x + (tap_band.w - room) / 2, tap_band.y + button_pad_y,
+                             std::max(1, room), tap_h};
+                SDL_RenderCopy(renderer_, tap, &src, &dst);  // clipped, never scaled
+            }
+            hit_rows_.push_back({tap_band, kRowMetroTap});
+        }
         const SDL_Color btn_fill = running ? rgb(90, 40, 40) : rgb(34, 60, 46);
         const SDL_Color btn_edge = running ? rgb(200, 90, 90) : rgb(90, 200, 150);
         if (!has_metro) {

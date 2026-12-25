@@ -258,12 +258,16 @@ static void test_panel(Ui& ui) {
         return true;
     }());
 
-    // 'Get song BPM' is not a row of its own: it shares START's row, sits to the right of
-    // it, and is as high as it is.  The pair is what gets centred, so START keeps its own
-    // width rather than being shrunk to make room.
+    // The three buttons are one row rather than three: 'Tap tempo' to the left of START,
+    // 'Get song BPM' to its right, each as high as START is.  The row is centred as a row,
+    // so START keeps its own width instead of being shrunk to make room.
     check("Get song BPM shares START's row, to its right",
           rows[4].y == rows[3].y && rows[4].h == rows[3].h &&
           rows[4].x >= rows[3].x + rows[3].w && rows[4].w > 60);
+
+    check("Tap tempo shares START's row, to its left",
+          rows[2].y == rows[3].y && rows[2].h == rows[3].h &&
+          rows[2].x + rows[2].w <= rows[3].x && rows[2].w > 60);
 
     // 'half' and 'double' are the two boxes beside the tempo's number, one an octave
     // below it and one an octave above.  They are their own click targets, which is why
@@ -297,6 +301,8 @@ static void test_panel(Ui& ui) {
         check("  together they are as wide as the panel",
               panels[0].rect.x == meter.x &&
               panels.back().rect.x + panels.back().rect.w == meter.x + meter.w);
+        check("  a bar is a panel rather than a thin line, taller than a slider by far",
+              panels[0].rect.h >= 4 * slider_for(ui, Ui::kRowMetroBeats).track.h);
         check("  they sit under the bars of the two numbers and above START",
               panels[0].rect.y > meter.y + meter.h &&
               panels[0].rect.y + panels[0].rect.h < tool_bands(ui)[3].y);
@@ -399,7 +405,7 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     // half-typed number is never quietly thrown away by moving on.
     click(tool_bands(ui)[0]);
     type("120");
-    click(tool_bands(ui)[2]);  // the meter's number, without pressing Enter
+    click(tool_bands(ui)[1]);  // the meter's number, without pressing Enter
     check_num("the tempo typed so far was committed", ui.metro_bpm(), 120);
     type("7");  // half-typed, no Enter
     push_key(SDLK_ESCAPE);
@@ -466,7 +472,7 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
         ui.run(0.1);
         bar_agrees(ui, Ui::kRowMetroBpm, "the tempo bar says what the tempo says");
     }
-    click(tool_bands(ui)[2]);
+    click(tool_bands(ui)[1]);
     type("7");
     push_key(SDLK_RETURN);
     ui.run(0.1);
@@ -475,20 +481,20 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     // The bars under the sliders are the meter drawn out, so a new meter is a new
     // number of bars, and a bar of one beat is as wide as the panel.
     check("seven beats, seven bars", ui.tool_panels().size() == 7);
-    click(tool_bands(ui)[2]);
+    click(tool_bands(ui)[1]);
     type("1");
     push_key(SDLK_RETURN);
     ui.run(0.1);
     check("one beat, one bar filling the panel",
           ui.tool_panels().size() == 1 &&
           ui.tool_panels()[0].rect.w == slider_for(ui, Ui::kRowMetroBeats).track.w);
-    click(tool_bands(ui)[2]);
+    click(tool_bands(ui)[1]);
     type("13");
     push_key(SDLK_RETURN);
     ui.run(0.1);
     check("thirteen beats, thirteen bars, none of them narrow",
           ui.tool_panels().size() == 13 && ui.tool_panels()[0].rect.w >= 14);
-    click(tool_bands(ui)[2]);
+    click(tool_bands(ui)[1]);
     type("7");
     push_key(SDLK_RETURN);
     ui.run(0.1);
@@ -561,7 +567,7 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
 static void test_tap(Settings& settings, Ui& ui) {
     std::printf("\nTap tempo\n");
 
-    const SDL_Rect band = center_of(tool_bands(ui)[1]);  // the 'Tap tempo' button
+    const SDL_Rect band = center_of(tool_bands(ui)[2]);  // the 'Tap tempo' button
     std::vector<std::chrono::steady_clock::time_point> taps;
 
     auto tap = [&](int ms) {
