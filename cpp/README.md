@@ -646,8 +646,9 @@ song the bar playing now is left alone: the new step takes over from the next ba
 
 ## Tools: the metronome
 
-`Tab` replaces the waveform with the **tools** band: a panel one third of the window
-wide, centred in the space the waveform had.  Nothing else moves — the bottom panel,
+`Tab` replaces the waveform with the **tools** band: a panel a third of the window
+wide, and never narrower than the tempo's row needs to show all of itself at once,
+centred in the space the waveform had.  Nothing else moves — the bottom panel,
 the window size the settings remember and the readouts are where they were — and `Tab`
 again puts the waveform back.  The settings panel and the help overlay sit *on top of*
 whichever band is showing rather than being a third thing to switch between: `S` and
@@ -659,8 +660,10 @@ showing stays showing.
 | control | range | what it does |
 |---|---|---|
 | **BPM** bar and box | 30–250 | the tempo.  Drag the bar or type in the box, either one sets the other |
-| **Tap tempo** | — | sets the tempo from the rate of the clicks instead |
+| **half** / **double** | 30–250 | the tempo an octave down or up, beside its own number: which of two readings a whole octave apart the click runs at is settled here (see **One beat and its subdivision are not distinguishable from onsets**, below) |
+| **Tap tempo** | — | sets the tempo from the rate of the clicks instead.  It sits to the left of **START**, because its taps feed the number **START** runs at |
 | **Beats in a bar** bar and box | 1–13 | the meter.  The first beat of every bar is accented |
+| the beat panels | — | the meter drawn a second time, one panel per beat, the panel of the click that has just sounded being the lit one |
 | **START** / **STOP** | — | runs the click, and stops it |
 | **Get song BPM** | 30–250 | measures the pulse of the loaded song (or of its loop) and sets the tempo to it; it names a tempo, it never starts the click |
 | `B` | 30–250 | the same key as that button |
@@ -674,7 +677,17 @@ value that position stands for, at either end included — and dragging while th
 is held follows the cursor; a press that lands between the bars is not a drag.  What is
 typed into a box is clamped to the bar's range exactly as a settings row is, and both
 values are saved: the tempo as `metro_bpm`, the meter as `metro_beats`.  Neither has a
-row in the settings panel; the tools band is what sets them.
+row in the settings panel; the tools band is what sets them.  Neither number prints the
+bounds it covers either: a bar and its `[-]`/`[+]` go quiet at an end of a range, and a
+quiet **half** or **double** answers nothing, which is what says where an end is.
+
+Under the two bars the meter appears again as the bar it is counted in: one panel per beat,
+in beat order, the panels filling the panel's width edge to edge.  The panel whose click
+just sounded is the bright one, so the light walks along the row at the tempo and returns
+to the first panel at every downbeat; the first panel is green because its click sounds
+different from the rest, the others are grey, and none is lit while the click is stopped.
+The row above it is the same beats as thin bars.  Neither row is a control: the bar and
+box above them set the meter, and a click on a panel does nothing.
 
 **It runs with no file loaded.**  A click is synthesised, not played from the file, so
 the metronome has its own output stream — `src/metronome.{h,cpp}`, 44.1 kHz stereo, its
@@ -700,13 +713,17 @@ open with the song still paused where the click interrupted it.
 **Get song BPM** measures the loaded song and puts the metronome at what it measured.
 It is the button at the right end of the **START** band, `B` is its key, and it is dim and
 does nothing with no file loaded.  What it measures is the loop where a loop is set —
-`I` and `O` over the waveform first, then `Tab` — and otherwise the span from where the song
-starts, taking up to a minute of it; a song, or a loop, shorter than four seconds is too
-short to hold a beat grid, and a loop shorter than that but with a song behind it is measured
-on further into the song instead of answering the subdivision it barely contains.  Naming a
-tempo is all it does: the click is not started, so `START` (or `Space`) runs the song's
-tempo whenever you want to hear it against the click, and a practising click keeps its
-ladder from the new tempo.
+`I` and `O` over the waveform first, then `Tab` — and otherwise the song from where it
+starts.  It is read in 30 s pieces, in order, up to eight of them, because four minutes is
+long enough to reach a beat an intro, a break or a quiet first half hides, and the piece
+that read most certainly is the one kept while a piece that answers nothing is passed over.
+When the answer is not from the beginning of what was asked for, the footer names the place
+(“Song suggests 156.6 BPM at 2:00, was 100”).  A song, or a loop, shorter than four seconds
+is too short to hold a beat grid, and a loop shorter than that but with a song behind it is
+measured on further into the song instead of answering the subdivision it barely contains.
+Naming a tempo is all it does: the click is not started, so `START` (or `Space`) runs the
+song's tempo whenever you want to hear it against the click, and a practising click keeps
+its ladder from the new tempo.
 
 It finds the pulse the way a hand keeping time does — by watching where the sound
 *suddenly gets louder* rather than what pitch is in it — so it works on the waveform the
@@ -730,7 +747,10 @@ same twelve seconds answer 60 — while the nearest of those readings that marks
 its own right is named beside it (`Song suggests 120.0 BPM (or 60.2), was 120`).  A reading that
 is not an octave away is a different claim, not the same one seen closer or further, so it is
 never drifted to: a song whose only grid is a sparse kick answers the spacing the waveform
-really marks even when the click sits at double it.  `Tap tempo` is unaffected by any of this.
+really marks even when the click sits at double it.  **half** and **double** are how you take
+the other reading when you want it: each one is the tempo beside it an octave away, and either
+one is quiet, and answers nothing, where it would leave the range.  `Tap tempo` is unaffected
+by any of this.
 
 It answers nothing — `no beat found` — rather than guessing, for silence, a file with no
 variation in it, a held tone or a drone with no striking in it, noise with no pattern, a span
@@ -962,11 +982,12 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/zvuk song.wav \
 | `src/decoder.{h,cpp}` | WAV/MP3 → interleaved float frames plus a channel count; peak-normalised with headroom, more than two channels folded to stereo (dr_wav, minimp3) |
 | `src/stretcher.{h,cpp}` | Bungee Basic streaming wrapper (`Bungee::Stream<Bungee::Basic>`): one planar buffer per channel, a spill buffer for what the engine releases, and a closing pump that feeds silence until the frame count it owes is met |
 | `src/player.{h,cpp}` | feeder thread, output chunk queue, miniaudio device / pump fallback, speed-pitch-loop-seek state, the practice ramp, settings auto-save, the output handover the metronome uses (`pause_output` / `resume_output`) |
-| `src/metronome.{h,cpp}` | the click and its clock: its own miniaudio device opened on `start()` and released on `stop()`, beats counted from rendered frames, one synthesised click per beat with the bar's first one accented, bpm 30–250 and 1–13 beats, `set_bpm()` re-anchoring the next beat mid-run |
+| `src/metronome.{h,cpp}` | the click and its clock: its own miniaudio device opened on `start()` and released on `stop()`, beats counted from rendered frames, one synthesised click per beat with the bar's first one accented, bpm 30–250 and 1–13 beats, `set_bpm()` re-anchoring the next beat mid-run, `last_beat()` naming which beat in the bar the click that just sounded was |
 | `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, the speed-step and practice-step/max percentages, the left/right arrow skip step in seconds, `last_dir`, the `remember_window` toggle and stored window geometry, the metronome's `metro_bpm` and `metro_beats`, reset |
 | `src/filepicker.{h,cpp}` | the system file dialog: on Linux, finds zenity or kdialog (or `$ZVUK_FILE_PICKER`), builds the command line starting at the folder of the file that was open, reads the answer back, empty for a cancel or for a machine with no picker; on Windows, one `GetOpenFileNameW` call over UTF-16, starting at the same folder and returning the choice as UTF-8 |
 | `src/waveform.{h,cpp}` | per-pixel min/max sample buckets for the visible window |
-| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the waveform band and the tools band `Tab` puts in its place (the metronome's bars, boxes, `[-]`/`[+]`, Tap tempo and START, and the tap-rate averaging), the Load button and the file it hands to the loader, the practice-mode button, the default window size and the remembered geometry, the window icon |
+| `src/tempo.{h,cpp}` | the beat detector, onsets only: four loudness bands followed over 512-sample hops, a grid searched across 30–250 BPM and corrected against the samples the onsets actually landed on, octave relatives settled by the tempo the click is already at and the nearest one that marks the striking in its own right named beside it, `estimate_bpm` over one span and `estimate_bpm_across_song` over up to eight 30 s pieces |
+| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the waveform band and the tools band `Tab` puts in its place (the metronome's bars, boxes, `[-]`/`[+]`, `half` and `double`, the beat panels, Tap tempo, START and Get song BPM, and the tap-rate averaging), the Load button and the file it hands to the loader, the practice-mode button, the default window size and the remembered geometry, the window icon |
 | `src/vendor_impl.cpp` | defines the `MINIAUDIO_IMPLEMENTATION` / `MINIMP3_IMPLEMENTATION` / `DR_WAV_IMPLEMENTATION` macros exactly once |
 | `build.sh` | configure + build (and optionally install / test / clean); every path is derived from its own location |
 | `deps.sh` | answers "which dependency prefix should we build against?" (env, `deps.txt`, or an existing cmake cache) |
