@@ -101,7 +101,7 @@ std::string clock_text(double seconds) {
 constexpr double kWidthFraction = 0.75;
 constexpr double kHeightFraction = 0.50;
 constexpr int kFallbackWidth = 1280, kFallbackHeight = 720;
-constexpr int kMinWidth = 600, kMinHeight = 400;
+constexpr int kMinWidth = 600, kMinHeight = 560;
 
 // Modal overlays: the air the window keeps around a box, and the gaps the help
 // table and the settings panel put between their text.  A box is as wide as its
@@ -113,10 +113,11 @@ constexpr int kHelpHead = 55;              // the title band, above the first ro
 constexpr int kHelpTail = 20;              // air below the last row
 constexpr int kHelpRowAir = 7;             // air between two rows
 constexpr int kHelpRowAirFloor = 4;        // a short window tightens it no further
-constexpr int kHelpKeyGap = 20, kHelpColGap = 20;
-constexpr int kHelpKeyGapFloor = 8;        // gaps give way before text does
-constexpr int kHelpColGapFloor = 10;
+constexpr int kHelpKeyGap = 20;            // a key to its description
+constexpr int kHelpKeyGapFloor = 8;        // the gap gives way before text does
 constexpr int kHelpMinDesc = 120;          // a description column never gets narrower
+constexpr int kHelpScrollW = 12;           // the scrollbar, drawn when rows are left out
+constexpr int kHelpScrollMinThumb = 24;    // a thumb shorter than this is too thin to grab
 constexpr int kSettingsPadLeft = 30, kSettingsPadRight = 20;
 constexpr int kSettingsLabelGap = 25;      // a label to its ON/OFF value
 constexpr int kSettingsValueGap = 25;      // a value to the hint beside it
@@ -258,12 +259,14 @@ SDL_Rect window_size_for(int screen_w, int screen_h) {
 }
 
 // Is a size kept in the settings file usable on the screen it is being restored
-// on?  Under the floor it is left over from something else; over the size of the
-// whole screen it was kept on a bigger monitor, and a window that does not fit is
-// neither usable nor draggable back in.  A screen_w of zero means the display
-// could not be measured, which leaves only the floor.
+// on?  Over the size of the whole screen it was kept on a bigger monitor, and a
+// window that does not fit is neither usable nor draggable back in.  A size under
+// the floor was left by an older build: it is worth restoring, raised to the floor
+// by restore_window_geometry() rather than thrown away with the size the display
+// would have given instead.  A screen_w of zero means the display could not be
+// measured, which leaves only the overshoot test.
 bool remembered_size_usable(int width, int height, int screen_w, int screen_h) {
-    if (width < kMinWidth || height < kMinHeight)
+    if (width <= 0 || height <= 0)
         return false;
     if (screen_w <= 0 || screen_h <= 0)
         return true;
@@ -282,125 +285,96 @@ SDL_Rect modal_box_for(int window_w, int window_h, int natural_w, int natural_h)
     return box;
 }
 
-// How the shortcut table is spread over a window of this size: one column when
-// all the rows fit in it, two columns when they do not, and how much room each
-// column has for its description.  `natural` holds what the key and description
-// columns measure in each half of the table, line_height is the height of a line
-// of text.  Height gives way the way width does - the air between the rows
-// tightens to its floor before the table splits, and only a window too short for
-// the squeezed columns leaves a row out - so the box is never drawn past the edge
-// of the window.  Split out of Ui::draw_help_overlay() so "the table fits the
-// window" can be checked without a display in front of it.
-HelpLayout help_layout_for(int window_w, int window_h, int rows,
-                           const HelpColumns& natural, int line_height) {
+// The shortcut table as one scrolling column: the box it sits in, the room its key
+// and description columns have, and how many of the rows a window of this height
+// shows at once.  `rows` are the table's rows, with what each row's two texts
+// measure in pixels of text; `line_height` is the height of a line of text.  Every
+// width here is a width in pixels, never a scale factor: text is clipped at a
+// column edge when there is truly no room for it, never squeezed.  Height gives
+// way the way width does - the air between the rows tightens to its floor before a
+// row is left out, and a row left out is what the scrollbar scrolls through - so
+// the box is never drawn past the edge of the window.  Split out of
+// Ui::draw_help_overlay() so "the table fits the window" can be checked without a
+// display in front of it.
+HelpLayout help_layout_for(int window_w, int window_h, const std::vector<HelpRow>& rows,
+                           int line_height) {
+    HelpLayout out;
+    const int n = static_cast<int>(rows.size());
     const int avail_w = std::max(1, window_w - kModalMarginX);
     const int avail_h = std::max(1, window_h - kModalMarginY);
 
-    // A column of `n` lines is the title band, n lines of text with the air between
-    // them, and the air under the last row.  The air is what gives way first: rows
-    // squeeze together before the table splits into a second column, because a
-    // window a few pixels short of the table shows every row just as well at 4 px
-    // of air as it does at 7.  Never below kHelpRowAirFloor, which is still room to
-    // read a line.
-    auto pitch_for = [&](int n) {
-        if (n <= 1)
+    // What the table wants is the widest key and the widest description it holds:
+    // a single column has to carry both.
+    int max_key = 0, max_desc = 0;
+    for (const HelpRow& r : rows) {
+        max_key = std::max(max_key, r.key_w);
+        max_desc = std::max(max_desc, r.desc_w);
+    }
+
+    // A column of `count` lines is the title band, count lines of text with the air
+    // between them, and the air under the last row.  The air is what gives way
+    // first: rows squeeze together before one of them is left out, because a window
+    // a few pixels short of the table shows every row just as well at 4 px of air as
+    // it does at 7.  Never below kHelpRowAirFloor, which is still room to read a
+    // line.
+    auto pitch_for = [&](int count) {
+        if (count <= 1)
             return line_height + kHelpRowAir;
         const int room = std::max(0, avail_h - kHelpHead - kHelpTail - line_height);
         return std::min(line_height + kHelpRowAir,
-                        std::max(line_height + kHelpRowAirFloor, room / (n - 1)));
+                        std::max(line_height + kHelpRowAirFloor, room / (count - 1)));
     };
-    auto height_for = [&](int n) {
-        return kHelpHead + (n - 1) * pitch_for(n) + line_height + kHelpTail;
+    auto height_for = [&](int count) {
+        const int air = count > 1 ? (count - 1) * pitch_for(count) : 0;
+        return kHelpHead + air + line_height + kHelpTail;
     };
 
-    HelpLayout out{};
-    out.rows_in_column = rows;
-    out.columns = 1;
+    // The rows this window shows with the air tightened no further than that floor.
+    // All of them fitting is the normal case, and it is the case with no scrollbar.
+    int visible = n;
+    while (visible > 1 && height_for(visible) > avail_h)
+        --visible;
+    out.row_pitch = pitch_for(visible);
+
+    // modal_box_for already refuses a box past the window, so a table taller than
+    // the window arrives here at the window's height and is scrolled instead.
+    SDL_Rect box = modal_box_for(window_w, window_h,
+                                 kHelpPadLeft + max_key + kHelpKeyGap + max_desc + kHelpPadRight,
+                                 height_for(n));
+
+    // The rows that are actually inside the box: the first one at the head, the
+    // last one with its whole line of text above the tail.  The rows left out are
+    // what the scrollbar scrolls through, and a scrollbar takes room the descriptions
+    // would otherwise have, so the room is measured before the columns are.
+    const int room = box.h - kHelpHead - kHelpTail - line_height;
+    out.rows_visible = room <= 0 ? 0 : std::min(n, 1 + room / out.row_pitch);
+    const int bar_room = out.rows_visible < n ? kHelpScrollW + 8 : 0;
+
+    // Width: the column is the window minus a margin when the window is narrower
+    // than the table wants.  The air between a key and its description tightens
+    // while the longest description is still short of its full width - the gap is
+    // measured from the widest key, so only that row's air is what gets tight -
+    // and once the gap is at its floor the descriptions lose their tails instead,
+    // each keeping its own share of the room.
+    int key_gap = kHelpKeyGap;
+    const int content_w = std::max(0, box.w - kHelpPadLeft - kHelpPadRight - bar_room);
+    while (key_gap > kHelpKeyGapFloor && content_w < max_key + key_gap + max_desc)
+        key_gap -= 2;
+    out.key_gap = key_gap;
+    out.key_width = std::min(max_key, content_w);
+    out.desc_width = std::min(max_desc, std::max(kHelpMinDesc, content_w - (max_key + key_gap)));
     out.pad_left = kHelpPadLeft;
-    out.key_gap = kHelpKeyGap;
-    out.col_gap = 0;
-    out.row_pitch = pitch_for(rows);
-    out.key_width[0] = std::max(natural.key_width[0], natural.key_width[1]);
-    out.key_width[1] = 0;
-    out.desc_width[0] = std::max(natural.desc_width[0], natural.desc_width[1]);
-    out.desc_width[1] = 0;
-    out.box.h = height_for(rows);
 
-    // Two columns trade height for width: half the rows stacked, both halves
-    // side by side.  It wins when the single column cannot keep its width, or
-    // cannot keep its rows on the screen even with the air squeezed to its floor.
-    int fixed = kHelpPadLeft + kHelpPadRight + out.col_gap;
-    for (int c = 0; c < out.columns; ++c)
-        fixed += out.key_width[c] + out.key_gap;
-    const int one_w = fixed + out.desc_width[0];
-    if (out.box.h > avail_h || one_w > avail_w) {
-        out.columns = 2;
-        out.rows_in_column = (rows + 1) / 2;   // the longer half carries the rest
-        out.col_gap = kHelpColGap;
-        out.key_width[0] = natural.key_width[0];
-        out.key_width[1] = natural.key_width[1];
-        out.desc_width[0] = natural.desc_width[0];
-        out.desc_width[1] = natural.desc_width[1];
-        out.row_pitch = pitch_for(out.rows_in_column);
-        out.box.h = height_for(out.rows_in_column);
-        fixed = kHelpPadLeft + kHelpPadRight + out.col_gap;
-        for (int c = 0; c < out.columns; ++c)
-            fixed += out.key_width[c] + out.key_gap;
-    }
-
-    // A window too short even for the squeezed columns keeps the box it can draw:
-    // the box never grows past the window, and the rows that fall below its bottom
-    // edge are the ones left out.
-    out.box.h = std::min(out.box.h, avail_h);
-
-    // Width: the columns keep the gaps they want first.  Only when the window is
-    // still too narrow for the whole table do the gaps give way, and only after
-    // that does a description lose pixels at its tail.
-    int natural_w = fixed;
-    for (int c = 0; c < out.columns; ++c)
-        natural_w += out.desc_width[c];
-    while (out.key_gap > kHelpKeyGapFloor && natural_w > avail_w) {
-        out.key_gap -= 2;
-        fixed -= 2 * out.columns;
-        natural_w -= 2 * out.columns;
-    }
-    while (out.columns == 2 && out.col_gap > kHelpColGapFloor && natural_w > avail_w) {
-        out.col_gap -= 2;
-        fixed -= 2;
-        natural_w -= 2;
-    }
-
-    // Each description gets the room it asked for, or its share of what the
-    // window has left once the gaps have given way.
-    const int room = std::max(0, avail_w - fixed);
-    int need = out.desc_width[0];
-    if (out.columns == 2)
-        need += out.desc_width[1];
-    if (natural_w > avail_w) {
-        out.desc_width[0] = std::max(kHelpMinDesc,
-                                     static_cast<int>(1.0 * room * out.desc_width[0] / need));
-        if (out.columns == 2)
-            out.desc_width[1] = std::max(kHelpMinDesc, room - out.desc_width[0]);
-    }
-
-    out.box.w = fixed + out.desc_width[0];
-    if (out.columns == 2)
-        out.box.w += out.desc_width[1];
-
-    // The floors above can still add up wider than a minimum-size window: the box
-    // never grows past the window, so the descriptions take what is left and lose
-    // the rest at their tails.
-    if (out.box.w > avail_w) {
-        const int each = room / out.columns;
-        out.desc_width[0] = each;
-        if (out.columns == 2)
-            out.desc_width[1] = room - each;
-        out.box.w = fixed + room;
-    }
-
-    out.box.x = (window_w - out.box.w) / 2;
-    out.box.y = (window_h - out.box.h) / 2;
+    out.box = box;
     return out;
+}
+
+// How far the table can be scrolled down: the rows the window leaves out.  Zero
+// when the window shows every row, which is also when no scrollbar is drawn.
+int help_scroll_max_for(int window_w, int window_h, const std::vector<HelpRow>& rows,
+                        int line_height) {
+    const int visible = help_layout_for(window_w, window_h, rows, line_height).rows_visible;
+    return std::max(0, static_cast<int>(rows.size()) - visible);
 }
 
 // Where the settings panel's three columns sit: a label, its ON/OFF value, and
@@ -452,8 +426,11 @@ void Ui::restore_window_geometry() {
     const bool measured = primary_display(screen);
     if (remembered_size_usable(g.width, g.height, measured ? screen.w : 0,
                                measured ? screen.h : 0)) {
-        width_ = g.width;
-        height_ = g.height;
+        // Raised to the floor on the way in: a store from before the floor keeps its
+        // width and its place, and only the height that would have lost the beat
+        // panels changes.
+        width_ = std::max(kMinWidth, g.width);
+        height_ = std::max(kMinHeight, g.height);
         SDL_SetWindowSize(window_, width_, height_);
     }
     if (g.has_position && position_visible(g.x, g.y, width_, height_))
@@ -801,8 +778,8 @@ void Ui::skip_playhead(int direction) {
 }
 
 void Ui::scale_window(double scale_factor) {
-    int new_w = std::max(600, static_cast<int>(width_ * scale_factor));
-    int new_h = std::max(400, static_cast<int>(height_ * scale_factor));
+    int new_w = std::max(kMinWidth, static_cast<int>(width_ * scale_factor));
+    int new_h = std::max(kMinHeight, static_cast<int>(height_ * scale_factor));
     SDL_SetWindowSize(window_, new_w, new_h);
     width_ = new_w;
     height_ = new_h;
@@ -883,8 +860,10 @@ void Ui::handle_key(const SDL_Event& e) {
             break;
         case SDLK_F1:
             show_help_ = !show_help_;
-            if (show_help_)
+            if (show_help_) {
                 show_settings_ = false;  // one modal at a time
+                help_scroll_ = 0;        // a fresh table starts at the top
+            }
             break;
         case SDLK_s:
             show_settings_ = !show_settings_;
@@ -1003,11 +982,18 @@ void Ui::draw() {
     } else if (player_) {
         draw_waveform();
     } else {
+        // The two keys that open everything else are said here, under the way in: F1
+        // for the shortcut list, Tab for the tools that take the waveform's place.  This
+        // is the one screen with the room to spell them out and the one moment they are
+        // needed, so they no longer crowd the panel along the bottom.
         SDL_Texture* title = text(font_bold_, "No file loaded", rgb(120, 180, 255));
         SDL_Texture* hint = text(font_, "Load one with L or the button below",
                                  rgb(150, 150, 160));
+        SDL_Texture* help_hint = text(font_, "Press F1 for help", rgb(150, 150, 160));
+        SDL_Texture* tools_hint = text(font_, "Press TAB for tools", rgb(150, 150, 160));
         for (const std::pair<SDL_Texture*, int> item :
-             {std::make_pair(title, mid - 44), std::make_pair(hint, mid - 10)}) {
+             {std::make_pair(title, mid - 44), std::make_pair(hint, mid - 10),
+              std::make_pair(help_hint, mid + 24), std::make_pair(tools_hint, mid + 58)}) {
             if (!item.first)
                 continue;
             int w, h;
@@ -1102,14 +1088,14 @@ void Ui::draw() {
         y_offset += 22;
     }
 
-    // Bottom right of the panel, right to left: the help hint, then the three
-    // buttons - Settings, Practice, Load.  Each is measured so the boxes sit to
-    // the left of the hint, and every box is kept for click hit-testing in run().
+    // The panel's right side: the app name and its author at the top, the three
+    // buttons - Settings, Practice, Load - along the bottom against the same right
+    // margin.  Each is measured so they can be laid out from the right edge, and
+    // every box is kept for click hit-testing in run().
     {
         bool picking = request_ && request_->open.load(std::memory_order_acquire);
         const SDL_Color lit = rgb(120, 180, 255);
         const SDL_Color dark = rgb(24, 26, 32);
-        SDL_Texture* help_tex = text(font_bold_, "Press F1 for help", lit);
         // The practice label is the same word either way, so the box never
         // changes size: on is the same blue, filled, with dark text on it.
         SDL_Texture* labels[3] = {
@@ -1121,28 +1107,28 @@ void Ui::draw() {
         };
         const bool filled[3] = {false, practice_on_, false};
 
-        int hw = 0, hh = 0;
+        int hh = 0;
         int width_of[3] = {0, 0, 0};
-        if (help_tex)
-            SDL_QueryTexture(help_tex, nullptr, nullptr, &hw, &hh);
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < 3; ++i) {
+            int h = 0;
             if (labels[i])
-                SDL_QueryTexture(labels[i], nullptr, nullptr, &width_of[i], nullptr);
+                SDL_QueryTexture(labels[i], nullptr, nullptr, &width_of[i], &h);
+            hh = std::max(hh, h);
+        }
         if (hh == 0)
             hh = 21;
 
-        const int margin = 20;
-        const int x_help = width_ - hw - margin;
-        const int y_text = height_ - hh - 12;
-        if (help_tex) {
-            SDL_Rect dst{x_help, y_text, hw, hh};
-            SDL_RenderCopy(renderer_, help_tex, nullptr, &dst);
-        }
+        const int margin = 20;  // the panel's inset, the same one the stats sit at
 
-        // The app name and version, with the author under it: two lines above the
-        // hint, lined up with its right edge.  The regular font keeps both behind the
-        // bold hint, and each is shorter than the hint, so they can only ever sit over
-        // the hint's own band - never over a button, however narrow the window gets.
+        // The band the boxes sit on, kept clear of the panel's lower edge so their
+        // bottom lands on the line the column of stats ends on.
+        const int y_text = height_ - hh - 22;
+
+        // The app name and version, with the author under it: the top right of the
+        // panel, on the two lines the stats start on, so the panel reads as two
+        // columns - the song's numbers on the left, this build and its author on the
+        // right.  Both stay regular-weight, so they read under the buttons rather than
+        // competing with them.
         SDL_Texture* version_tex = text(font_, std::string(kAppName) + " v" + kAppVersion,
                                         rgb(150, 160, 175));
         SDL_Texture* author_tex = text(font_, kAppAuthor, rgb(118, 128, 145));
@@ -1157,20 +1143,22 @@ void Ui::draw() {
         if (ah == 0)
             ah = vh;
         if (author_tex) {
-            SDL_Rect dst{width_ - aw - margin, y_text - ah - 4, aw, ah};
+            SDL_Rect dst{width_ - aw - margin, wf_height + 34, aw, ah};
             SDL_RenderCopy(renderer_, author_tex, nullptr, &dst);
         }
         if (version_tex) {
-            SDL_Rect dst{width_ - vw - margin, y_text - ah - 7 - vh, vw, vh};
+            SDL_Rect dst{width_ - vw - margin, wf_height + 12, vw, vh};
             SDL_RenderCopy(renderer_, version_tex, nullptr, &dst);
         }
 
-        // The same padding and gap for all three buttons.
+        // The same padding for all three buttons, the gap only between them: the
+        // rightmost box lands flush on the margin the name above it is lined up to.
         const int pad_x = 10, pad_y = 5, gap = 24;
         SDL_Rect* out[3] = {&settings_button_, &practice_button_, &load_button_};
-        int x_right = x_help;
+        int x_right = width_ - margin;
         for (int i = 0; i < 3; ++i) {
-            SDL_Rect box{x_right - width_of[i] - 2 * pad_x - gap, y_text - pad_y,
+            const int room = i ? gap : 0;
+            SDL_Rect box{x_right - room - width_of[i] - 2 * pad_x, y_text - pad_y,
                          width_of[i] + 2 * pad_x, hh + 2 * pad_y};
             if (filled[i]) {
                 SDL_SetRenderDrawColor(renderer_, 120, 180, 255, 255);
@@ -1346,12 +1334,15 @@ void Ui::draw_tools_panel() {
     // cover - the bars and the steppers say that by going quiet at an end of a range.
     const bool practising = practice_on_;
     const int step_bpm = std::max(1, settings_->practice_step_pct());
+    // Practice says what a bar does to the tempo. Which key starts it is left to the row
+    // of buttons above: Space is the START key there.
+    const std::string step_line = "Each bar adds " + std::to_string(step_bpm) + " BPM";
     const std::string footer_line = running
                                         ? (practising ? "Practice bar " + std::to_string(metronome_->practice_rep()) +
                                                            " at " + std::to_string(metronome_->bpm()) +
                                                            " BPM, Space stops"
                                                       : "Space or STOP stops it, Tab goes back to the waveform")
-                                        : (practising ? "Each bar adds " + std::to_string(step_bpm) + " BPM, or Space"
+                                        : (practising ? step_line
                                                       : "Type a number or drag a bar, START or Space to run");
 
     struct Number {
@@ -1424,17 +1415,15 @@ void Ui::draw_tools_panel() {
     // The panel's rhythm, and the width each column needs.  The bars take whatever the
     // panel has left over, so the panel is as tall as its own texts ask for.
     const int pad_x = 14;
-    const int title_y = 18;
-    const int group_gap = 16;
-    const int block_gap = 22;  // one number's bar to the next number's label
-    const int bar_gap = 12;    // a number to the bar under it
+    int title_y = 18;
+    int group_gap = 16;
+    int block_gap = 22;  // one number's bar to the next number's label
+    int bar_gap = 12;    // a number to the bar under it
     const int bar_h = 16;
     const int button_pad_x = 12, button_pad_y = 8;
-    const int run_gap = 34;
-    const int beat_row_gap = 12;  // the beat light row to the beat panels under it
-    const int footer_gap = 16;
+    int run_gap = 34;
+    int footer_gap = 16;
     const int step_gap = 18;
-
     // 'half' and 'double': the two words that move the click between the octaves a
     // striking that marks at two grains leaves open.  They are measured with the rest so
     // the room the tempo's row needs is known before anything is drawn.
@@ -1445,6 +1434,17 @@ void Ui::draw_tools_panel() {
     const int double_box_w = double_w + 2 * button_pad_x;
     const int wide_flank_gap = 22;   // room an octave box keeps to the number beside it
     const int tight_flank_gap = 12;  // ... in a panel too narrow to give it that much
+
+    // Closing one of the panel's gaps, a little at a time, for a window too short to hold
+    // every row at its easy spacing.  Only what `need` asks for is given up, and never past
+    // the floor: the panel gets tighter where it has to, and keeps the rest of its rhythm.
+    auto close_gap = [](int& gap, int floor, int times, int& need) {
+        if (need <= 0 || gap <= floor)
+            return;
+        const int per = std::min(gap - floor, (need + times - 1) / times);
+        gap -= per;
+        need -= per * times;
+    };
 
     // A number is measured at its widest, not at the value it happens to be holding: the
     // panel keeps the same place on screen whatever the tempo currently reads, which is what
@@ -1474,9 +1474,8 @@ void Ui::draw_tools_panel() {
     const int beat_panels_h = 4 * line_h;  // the beat panels stand four text rows tall
     const int bpm_line_h = bpm_h > 0 ? 4 + bpm_h : 0;
     const int natural_h = title_y + title_h + group_gap + group_h + block_gap +
-                          2 * (line_h + bar_gap + block_gap) + bar_h + beat_row_gap +
-                          beat_panels_h + block_gap + run_gap + run_band_h + footer_gap +
-                          footer_h + bpm_line_h + title_y;
+                          2 * (line_h + bar_gap + block_gap) + beat_panels_h + block_gap +
+                          run_gap + run_band_h + footer_gap + footer_h + bpm_line_h + title_y;
 
     // A third of the window: room for the tempo's row - its label, 'half', the number,
     // 'double' and the two steppers - standing side by side, which is what it takes.
@@ -1488,11 +1487,25 @@ void Ui::draw_tools_panel() {
     if (box_w > width_ - 20)
         box_w = std::max(160, width_ - 20);  // ...never wider than the window allows
     const int box_h = std::min(natural_h, std::max(140, wf_height - 12));
-    // A window shorter than the rows give up the beat panels first: they are the one part of
-    // the panel that is only showing you what the bars above already say.  They shrink to the
-    // height of a number's row before anything else in the panel is crowded.
-    const int panels_h =
-        std::max(line_h, beat_panels_h - std::max(0, natural_h - box_h));
+
+    // A window shorter than the rows ask for gives way in stages, from the loosest spacing
+    // down: the gaps between the blocks, then the gap the run band keeps, then the gaps under
+    // the bars, then the panel's margins.  The panel keeps its rows in the same order at
+    // tighter spacing rather than pushing any of them past the border.
+    int need = std::max(0, natural_h - box_h);
+    close_gap(block_gap, 10, 4, need);   // four gaps between a bar and the next label
+    close_gap(run_gap, 14, 1, need);     // the block above the run band to the band
+    close_gap(bar_gap, 6, 3, need);      // each number to the bar under it
+    close_gap(group_gap, 8, 1, need);    // the group name to the first row
+    close_gap(title_y, 8, 2, need);      // the title, top and bottom
+    close_gap(footer_gap, 8, 1, need);   // the footer line to the panel's edge
+    const int remaining = std::max(0, need);
+
+    // The beat panels are the last thing in the panel that can give way, and they only give
+    // way as far as one number's own height: they are the rows that carry the beat numbers, so
+    // every gap above them gives up its air before they are touched.  With the minimum window
+    // height, those gaps have already given up enough that this never bites.
+    const int panels_h = std::max(line_h, beat_panels_h - remaining);
     const int box_x = (width_ - box_w) / 2;
     const int box_y = std::max(6, (wf_height - box_h) / 2);
 
@@ -1666,12 +1679,10 @@ void Ui::draw_tools_panel() {
         y += line_h + bar_gap + block_gap;
     }
 
-    // The beats twice over, one row per beat in beat order across the panel's width.  The
-    // thin row is the travelling light: a bar lights for the beat whose click just sounded,
-    // so the light moves along the row at the tempo the click runs at and the bar the click
-    // is counting becomes visible.  The row under it is the same beats as tall panels, each
-    // carrying the number of the beat it stands for, which is what the lit bar above it is
-    // telling you the name of.  The first beat is green because its click sounds different
+    // One panel per beat, in beat order across the panel's width, each carrying the number
+    // of the beat it stands for.  A panel lights for the beat whose click just sounded, so
+    // the light walks along the row at the tempo the click runs at and the bar the click is
+    // counting becomes visible.  The first panel is green because its click sounds different
     // from the rest; the others are the grey of the bars they sit under.  While the click is
     // stopped none is lit.
     const int beats = std::max(1, row_value(kRowMetroBeats));
@@ -1681,8 +1692,8 @@ void Ui::draw_tools_panel() {
     const int panel_extra = panel_room - panel_base * beats;
     const int sounding = lit_beat();
     if (panel_base >= 14) {
-        const auto beat_cell = [&](int x, int w, int row_y, int cell_h, int b,
-                                   const char* number) {
+        const auto beat_panel = [&](int x, int w, int row_y, int cell_h, int b,
+                                    const std::string& number) {
             const bool lit = b == sounding;
             SDL_Color fill = rgb(38, 42, 52), edge = rgb(90, 100, 120);
             if (lit) {
@@ -1697,10 +1708,8 @@ void Ui::draw_tools_panel() {
             SDL_RenderFillRect(renderer_, &cell);
             SDL_SetRenderDrawColor(renderer_, edge.r, edge.g, edge.b, 255);
             SDL_RenderDrawRect(renderer_, &cell);
-            if (!number)
-                return;
             // The beat's number, inside the panel when the panel is wide and tall enough.
-            SDL_Texture* digit = text(font_bold_, number,
+            SDL_Texture* digit = text(font_bold_, number.c_str(),
                                       lit ? rgb(255, 255, 255) : rgb(150, 150, 150));
             if (!digit)
                 return;
@@ -1715,15 +1724,7 @@ void Ui::draw_tools_panel() {
         int px = content_x;
         for (int b = 0; b < beats; ++b) {
             const int w = panel_base + (b < panel_extra ? 1 : 0);
-            beat_cell(px, w, y, bar_h, b, nullptr);
-            px += w + panel_gap;
-        }
-        y += bar_h + beat_row_gap;
-
-        px = content_x;
-        for (int b = 0; b < beats; ++b) {
-            const int w = panel_base + (b < panel_extra ? 1 : 0);
-            beat_cell(px, w, y, panels_h, b, std::to_string(b + 1).c_str());
+            beat_panel(px, w, y, panels_h, b, std::to_string(b + 1));
             tool_panels_.push_back({SDL_Rect{px, y, w, panels_h}, b});
             px += w + panel_gap;
         }
@@ -2085,76 +2086,45 @@ std::string Ui::status_message() const {
 }
 
 void Ui::draw_help_overlay() {
-    struct Shortcut { std::string key, desc; };
-    // The lines that quote a setting carry the numbers the settings panel holds,
-    // so the help menu says what the keys actually do right now.
-    const int step_pct = settings_ ? settings_->speed_step_pct() : Settings::kDefaultSpeedStepPct;
-    const int prac_step = settings_ ? settings_->practice_step_pct()
-                                    : Settings::kDefaultPracticeStepPct;
-    const int prac_max = settings_ ? settings_->practice_max_pct()
-                                   : Settings::kDefaultPracticeMaxPct;
-    const int skip_sec = settings_ ? settings_->skip_step_sec()
-                                   : Settings::kDefaultSkipStepSec;
-    const Shortcut shortcuts[] = {
-        {"SPACE", "Play / Pause; in the tools band it starts / stops the metronome"},
-        {"L", "Load a different file (or the Load button)"},
-        {"PageUp / PageDown", "Resize window scale +/- 5%"},
-        {"Left Click", "Seek to position"},
-        {"Left / Right arrow", "Skip back / forward " + std::to_string(skip_sec) + " s"},
-        {"R", "Reset position (to loop-in if set)"},
-        {"0 / Num 0", "Reset speed to 1.00x and pitch to 0"},
-        {"Mouse Wheel", "Zoom in / Zoom out"},
-        {"Middle Drag", "Pan timeline"},
-        {"+ / -", "Speed +/- " + std::to_string(step_pct) + "% steps (0.25-4.00x)"},
-        {"Ctrl + (+/-)", "Pitch up / down (1 semitone)"},
-        {"Ctrl + Shift + (+/-)", "Fine pitch (10 cents)"},
-        // The same three rungs on the up and down arrows, which are '+', '-'
-        // rather than skips, so they follow the keys they stand for.
-        {"Up / Down arrow", "Speed +/- " + std::to_string(step_pct) + "% steps (0.25-4.00x)"},
-        {"Ctrl + Up / Down", "Pitch up / down (1 semitone)"},
-        {"Ctrl + Shift + Up / Down", "Fine pitch (10 cents)"},
-        {"I / O", "Mark the loop in / out points"},
-        {"K / Backspace", "Clear the loop points"},
-        {"P", "Practice: +" + std::to_string(prac_step) + "% per rep (cap " +
-               std::to_string(prac_max) + "%), click +" + std::to_string(prac_step) + " BPM a bar"},
-        {"Tab", "Show / hide the tools (the metronome)"},
-        {"B", "Get song BPM: read the loaded waveform's tempo into the metronome"},
-        {"F1", "Toggle this help menu"},
-        {"S / Esc", "Open / close the settings panel"},
-        {"W", "Remember window position and size, on / off"},
-        {"X button", "Quit (top-right corner of the window)"},
-    };
-    const int rows = static_cast<int>(sizeof(shortcuts) / sizeof(shortcuts[0]));
-
-    // Measure the table in the fonts it will be drawn in, so the box is as wide
-    // as the widest key plus the widest description instead of a size picked by
-    // hand that clipped them.
-    const int split = (rows + 1) / 2;
-    HelpColumns natural;
-    int line_h = 0;
-    for (int i = 0; i < rows; ++i) {
-        const int c = i < split ? 0 : 1;
-        SDL_Texture* k = text(font_bold_, shortcuts[i].key, rgb(90, 180, 255));
-        SDL_Texture* d = text(font_, shortcuts[i].desc, rgb(210, 210, 210));
+    // One texture per row, in both fonts, measured as it is rendered: the widest key
+    // and the widest description are what the column has to carry, and the tallest
+    // line of text is the pitch the rows step by.
+    std::vector<HelpRow> table = help_table(settings_);
+    const int n = static_cast<int>(table.size());
+    std::vector<SDL_Texture*> key_tex(n, nullptr), desc_tex(n, nullptr);
+    int line_h = 20;
+    for (int i = 0; i < n; ++i) {
+        key_tex[i] = text(font_bold_, table[i].key, rgb(90, 180, 255));
+        desc_tex[i] = text(font_, table[i].desc, rgb(210, 210, 210));
+        if (!key_tex[i] && !desc_tex[i])
+            continue;
         int w = 0, h = 0;
-        if (k) {
-            SDL_QueryTexture(k, nullptr, nullptr, &w, &h);
-            natural.key_width[c] = std::max(natural.key_width[c], w);
+        if (key_tex[i]) {
+            SDL_QueryTexture(key_tex[i], nullptr, nullptr, &w, &h);
+            table[i].key_w = w;
             line_h = std::max(line_h, h);
         }
-        if (d) {
-            SDL_QueryTexture(d, nullptr, nullptr, &w, &h);
-            natural.desc_width[c] = std::max(natural.desc_width[c], w);
+        if (desc_tex[i]) {
+            SDL_QueryTexture(desc_tex[i], nullptr, nullptr, &w, &h);
+            table[i].desc_w = w;
             line_h = std::max(line_h, h);
         }
     }
     if (line_h <= 0)
         return;
 
-    const HelpLayout lay = help_layout_for(width_, height_, rows, natural, line_h);
-    const int box_x = lay.box.x, box_y = lay.box.y;
-    const int box_w = lay.box.w, box_h = lay.box.h;
+    // The box, the room in it, and the rows it shows at once.  The scroll is kept
+    // inside the table every time the overlay is drawn, so a resized window that
+    // shows fewer rows than before cannot leave the table scrolled past its bottom.
+    const HelpLayout lay = help_layout_for(width_, height_, table, line_h);
+    help_scroll_max_ = std::max(0, n - lay.rows_visible);
+    help_scroll_ = std::min(std::max(0, help_scroll_), help_scroll_max_);
+    help_visible_ = lay.rows_visible;
+    help_trough_ = {};
+    help_bar_ = {};
+    const int box_x = lay.box.x, box_y = lay.box.y, box_w = lay.box.w, box_h = lay.box.h;
 
+    // Dim the waveform behind it, then the box.
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 180);
     SDL_Rect full{0, 0, width_, height_};
@@ -2176,52 +2146,120 @@ void Ui::draw_help_overlay() {
     for (const SDL_Rect& r : borders)
         SDL_RenderFillRect(renderer_, &r);
 
-    {
-        SDL_Texture* tex = text(font_bold_, "--- CONTROLS & SHORTCUTS ---",
-                                rgb(255, 255, 255));
-        if (tex) {
-            int w, h;
-            SDL_QueryTexture(tex, nullptr, nullptr, &w, &h);
-            const int room = std::min(w, box_w - 2 * kHelpPadRight);
-            SDL_Rect src{0, 0, room, h};
-            SDL_Rect dst{box_x + (box_w - room) / 2, box_y + 16, room, h};
-            SDL_RenderCopy(renderer_, tex, &src, &dst);  // clipped, never scaled
-        }
+    // Title centered at the top of the box, clipped to it rather than scaled down.
+    if (SDL_Texture* title_tex = text(font_bold_, "--- CONTROLS & SHORTCUTS ---",
+                                      rgb(255, 255, 255))) {
+        int w, h;
+        SDL_QueryTexture(title_tex, nullptr, nullptr, &w, &h);
+        const int room = std::min(w, std::max(1, box_w - 2 * kHelpPadRight));
+        SDL_Rect src{0, 0, room, h};
+        SDL_Rect dst{box_x + (box_w - room) / 2, box_y + 16, room, h};
+        SDL_RenderCopy(renderer_, title_tex, &src, &dst);  // clipped, never scaled
     }
 
-    for (int c = 0; c < lay.columns; ++c) {
-        // One column carries the whole table; two columns split it at `split`,
-        // the longer half first.
-        const int first = (lay.columns == 2 && c == 1) ? split : 0;
-        const int last = lay.columns == 1 ? rows : (c == 0 ? split : rows);
-        int key_x = box_x + lay.pad_left;
-        if (c == 1)
-            key_x += lay.key_width[0] + lay.key_gap + lay.col_gap;
-        const int desc_x = key_x + lay.key_width[c] + lay.key_gap;
-        int y = box_y + kHelpHead;
-        for (int i = first; i < last; ++i, y += lay.row_pitch) {
-            // A window shorter than the table shows what it can and stops; text
-            // is never stretched to make it fit.
-            if (y + line_h > box_y + box_h - 4)
-                break;
-            SDL_Texture* k_tex = text(font_bold_, shortcuts[i].key, rgb(90, 180, 255));
-            SDL_Texture* d_tex = text(font_, shortcuts[i].desc, rgb(210, 210, 210));
-            if (k_tex) {
-                int w, h;
-                SDL_QueryTexture(k_tex, nullptr, nullptr, &w, &h);
-                SDL_Rect dst{key_x, y, w, h};
-                SDL_RenderCopy(renderer_, k_tex, nullptr, &dst);
-            }
-            if (d_tex && lay.desc_width[c] > 0) {
-                int w, h;
-                SDL_QueryTexture(d_tex, nullptr, nullptr, &w, &h);
-                const int room = std::min(w, lay.desc_width[c]);
-                SDL_Rect src{0, 0, room, h};
-                SDL_Rect dst{desc_x, y, room, h};
-                SDL_RenderCopy(renderer_, d_tex, &src, &dst);  // clipped, never scaled
-            }
-        }
+    // The scrollbar, only when the window leaves a row out.  The trough is the
+    // height the rows have; the thumb is the share of the table the window shows,
+    // and it travels the room that share does not need.
+    if (help_scroll_max_ > 0) {
+        const int trough_x = box_x + box_w - kHelpPadRight - kHelpScrollW;
+        const int trough_h = std::max(1, box_h - kHelpHead - kHelpTail);
+        help_trough_ = {trough_x, box_y + kHelpHead, kHelpScrollW, trough_h};
+        SDL_SetRenderDrawColor(renderer_, 28, 30, 36, 255);
+        SDL_RenderFillRect(renderer_, &help_trough_);
+        SDL_SetRenderDrawColor(renderer_, 60, 66, 80, 255);
+        SDL_RenderDrawRect(renderer_, &help_trough_);
+
+        const int thumb_h = std::max(kHelpScrollMinThumb, trough_h * lay.rows_visible / n);
+        const int travel = std::max(0, trough_h - thumb_h);
+        const int thumb_y = help_trough_.y + travel * help_scroll_ / help_scroll_max_;
+        help_bar_ = {trough_x, thumb_y, kHelpScrollW, thumb_h};
+        SDL_SetRenderDrawColor(renderer_, 90, 180, 255, 255);
+        SDL_RenderFillRect(renderer_, &help_bar_);
+        SDL_SetRenderDrawColor(renderer_, 150, 215, 255, 255);
+        SDL_RenderDrawRect(renderer_, &help_bar_);
     }
+
+    // The rows the window shows, starting at the one the table is scrolled to.  A
+    // description is cut at its column edge, never squeezed to fit it.
+    const int key_x = box_x + lay.pad_left;
+    const int desc_x = key_x + lay.key_width + lay.key_gap;
+    int y = box_y + kHelpHead;
+    for (int i = help_scroll_; i < n; ++i) {
+        if (y + line_h > box_y + box_h - kHelpTail)
+            break;
+        if (key_tex[i]) {
+            int w, h;
+            SDL_QueryTexture(key_tex[i], nullptr, nullptr, &w, &h);
+            const int room = std::min(w, std::max(1, lay.key_width));
+            SDL_Rect src{0, 0, room, h};
+            SDL_Rect dst{key_x, y, room, h};
+            SDL_RenderCopy(renderer_, key_tex[i], &src, &dst);  // clipped, never scaled
+        }
+        if (desc_tex[i] && lay.desc_width > 0) {
+            int w, h;
+            SDL_QueryTexture(desc_tex[i], nullptr, nullptr, &w, &h);
+            const int room = std::min(w, lay.desc_width);
+            SDL_Rect src{0, 0, room, h};
+            SDL_Rect dst{desc_x, y, room, h};
+            SDL_RenderCopy(renderer_, desc_tex[i], &src, &dst);  // clipped, never scaled
+        }
+        y += lay.row_pitch;
+    }
+}
+
+// The shortcut table itself, in the order the overlay draws it.  The lines that
+// quote a setting carry the numbers the settings panel holds, so the help menu says
+// what the keys actually do right now.
+std::vector<HelpRow> help_table(const Settings* settings) {
+    const int step_pct =
+        settings ? settings->speed_step_pct() : Settings::kDefaultSpeedStepPct;
+    const int prac_step = settings ? settings->practice_step_pct()
+                                   : Settings::kDefaultPracticeStepPct;
+    const int prac_max = settings ? settings->practice_max_pct()
+                                  : Settings::kDefaultPracticeMaxPct;
+    const int skip_sec = settings ? settings->skip_step_sec() : Settings::kDefaultSkipStepSec;
+    const std::string step_word = "Speed +/- " + std::to_string(step_pct) + "% steps (0.25-4.00x)";
+    const std::string skip_word = "Skip back / forward " + std::to_string(skip_sec) + " s";
+    return {
+        {"SPACE", "Play / Pause; in the tools band it starts / stops the metronome"},
+        {"L", "Load a different file (or the Load button)"},
+        {"PageUp / PageDown", "Resize window scale +/- 5%"},
+        {"Left Click", "Seek to position"},
+        {"Left / Right arrow", skip_word},
+        {"R", "Reset position (to loop-in if set)"},
+        {"0 / Num 0", "Reset speed to 1.00x and pitch to 0"},
+        {"Mouse Wheel", "Zoom in / Zoom out"},
+        {"Middle Drag", "Pan timeline"},
+        {"+ / -", step_word},
+        {"Ctrl + (+/-)", "Pitch up / down (1 semitone)"},
+        {"Ctrl + Shift + (+/-)", "Fine pitch (10 cents)"},
+        // The same three rungs on the up and down arrows, which are '+', '-'
+        // rather than skips, so they follow the keys they stand for.
+        {"Up / Down arrow", step_word},
+        {"Ctrl + Up / Down", "Pitch up / down (1 semitone)"},
+        {"Ctrl + Shift + Up / Down", "Fine pitch (10 cents)"},
+        {"I / O", "Mark the loop in / out points"},
+        {"K / Backspace", "Clear the loop points"},
+        {"P", "Practice: +" + std::to_string(prac_step) + "% per rep (cap " +
+               std::to_string(prac_max) + "%), click +" + std::to_string(prac_step) + " BPM a bar"},
+        {"Tab", "Show / hide the tools (the metronome)"},
+        {"B", "Get song BPM: read the loaded waveform's tempo into the metronome"},
+        {"F1", "Toggle this help menu"},
+        {"S / Esc", "Open / close the settings panel"},
+        {"W", "Remember window position and size, on / off"},
+        {"X button", "Quit (top-right corner of the window)"},
+    };
+}
+
+// Move the thumb to the pointer, which moves the table with it: the thumb covers
+// the trough by the share of the table the window shows, so where it sits along the
+// trough is how far down the table is scrolled.
+void Ui::drag_help_bar(int y) {
+    const int travel = help_trough_.h - help_bar_.h;
+    if (travel <= 0 || help_scroll_max_ <= 0)
+        return;
+    const int pos = std::max(0, std::min(travel, y - help_drag_grab_ - help_trough_.y));
+    help_scroll_ = pos * help_scroll_max_ / travel;
 }
 
 // Settings modal: the three toggles (save speed, save pitch, remember window), the
@@ -2504,6 +2542,25 @@ void Ui::handle_left_click(int x, int y) {
         return;
     }
 
+    // The help overlay owns the click while it is open: the scrollbar's thumb is
+    // grabbed, its trough pages a screenful, and anywhere else in the window
+    // dismisses the overlay.  A press on the thumb keeps the button up to track it.
+    if (show_help_) {
+        if (help_bar_.w > 0 && point_in(help_bar_, x, y)) {
+            help_drag_ = true;
+            help_drag_grab_ = y - help_bar_.y;  // where in the thumb the press landed
+            return;
+        }
+        if (help_trough_.w > 0 && point_in(help_trough_, x, y)) {
+            const int page = std::max(1, help_visible_);
+            help_scroll_ += (y < help_bar_.y) ? -page : page;
+            help_scroll_ = std::min(std::max(0, help_scroll_), help_scroll_max_);
+            return;
+        }
+        show_help_ = false;
+        return;
+    }
+
     if (show_settings_) {
         if (point_in(settings_button_, x, y)) {
             commit_edit();
@@ -2718,11 +2775,24 @@ int Ui::run(double exit_after_seconds, const std::string& dump_path, bool show_h
                 case SDL_MOUSEBUTTONUP:
                     if (e.button.button == SDL_BUTTON_MIDDLE)
                         panning_ = false;
-                    else if (e.button.button == SDL_BUTTON_LEFT)
+                    else if (e.button.button == SDL_BUTTON_LEFT) {
                         drag_row_ = -1;  // a slider is only moved while it is held
+                        help_drag_ = false;
+                    }
                     break;
 
                 case SDL_MOUSEWHEEL: {
+                    if (show_help_) {
+                        // The wheel scrolls the shortcut table: up shows the rows
+                        // above, down the rows below, and never past the last row.  A
+                        // window that shows every row has nothing to scroll.
+                        if (e.wheel.y > 0)
+                            help_scroll_ -= 1;
+                        else if (e.wheel.y < 0)
+                            help_scroll_ += 1;
+                        help_scroll_ = std::min(std::max(0, help_scroll_), help_scroll_max_);
+                        break;
+                    }
                     if (show_settings_)
                         break;  // the modal owns the mouse while it is open
                     int mx, my;
@@ -2739,6 +2809,8 @@ int Ui::run(double exit_after_seconds, const std::string& dump_path, bool show_h
                         pan(e.motion.x);
                     else if (drag_row_ >= 0)
                         drag_to(e.motion.x);
+                    else if (help_drag_)
+                        drag_help_bar(e.motion.y);
                     break;
 
                 case SDL_KEYDOWN:
@@ -2751,6 +2823,8 @@ int Ui::run(double exit_after_seconds, const std::string& dump_path, bool show_h
                             cancel_edit();
                         else if (show_settings_)
                             show_settings_ = false;  // close the modal
+                        else if (show_help_)
+                            show_help_ = false;      // close the shortcut table
                     } else {
                         handle_key(e);
                     }

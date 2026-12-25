@@ -245,17 +245,29 @@ bmp_size() {   # bmp_size <path>  -> "<w>x<h>", out of the BMP header the dump l
     od -An -tu4 -j18 -N8 "$1" | sed 's/^ *//;s/  */x/;s/ *$//'
 }
 
-# 900x506 at 60,40 sits inside the stand-in 1024x768 display the dummy driver
-# reports, so both halves of the remembered geometry are usable.
-remember_store "$G_STORE" true 60 40 900 506 true
+# 900x600 at 60,40 sits inside the stand-in 1024x768 display the dummy driver
+# reports and above the 600x560 floor, so both halves of the remembered geometry
+# are used exactly as they were left.
+remember_store "$G_STORE" true 60 40 900 600 true
 app remember "$DATA/test.wav" --no-audio --settings-path "$G_STORE" --autoexit 0.4 \
     --dump-frame "$G/remember.bmp"
-[ "$(bmp_size "$G/remember.bmp")" = 900x506 ] &&
+[ "$(bmp_size "$G/remember.bmp")" = 900x600 ] &&
     ok "a remembered size is the size the window opens at" ||
     fail "a remembered size is the size the window opens at" "$(bmp_size "$G/remember.bmp")"
 in_file "  the position it was remembered at is kept" "$G_STORE" "\"x\": 60"
 
-remember_store "$G_STORE" false 60 40 900 506 true
+# 506 px of height is what a build before the 560 px floor left behind.  The width
+# and the place are the user's own, so they come back; the height comes back at the
+# floor instead of being swapped for the size the display would have given.
+remember_store "$G/floor.json" true 60 40 900 506 true
+app floored "$DATA/test.wav" --no-audio --settings-path "$G/floor.json" --autoexit 0.4 \
+    --dump-frame "$G/floor.bmp"
+[ "$(bmp_size "$G/floor.bmp")" = 900x560 ] &&
+    ok "a size stored under the floor opens at the floor" ||
+    fail "a size stored under the floor opens at the floor" "$(bmp_size "$G/floor.bmp")"
+in_file "  and its place is kept with it" "$G/floor.json" "\"x\": 60"
+
+remember_store "$G_STORE" false 60 40 900 600 true
 app forget "$DATA/test.wav" --no-audio --settings-path "$G_STORE" --autoexit 0.4 \
     --dump-frame "$G/forget.bmp"
 # The dummy driver is deliberately not measured (ui.cpp), so the size here is the
@@ -282,10 +294,10 @@ in_file "  and its position" "$G/fresh.json" '"has_position": true'
 
 # 4000 is off every display the dummy driver knows about: the size is still worth
 # restoring, the place is not.
-remember_store "$G/offscreen.json" true 4000 40 900 506 true
+remember_store "$G/offscreen.json" true 4000 40 900 600 true
 app offscreen "$DATA/test.wav" --no-audio --settings-path "$G/offscreen.json" --autoexit 0.4 \
     --dump-frame "$G/offscreen.bmp"
-[ "$(bmp_size "$G/offscreen.bmp")" = 900x506 ] &&
+[ "$(bmp_size "$G/offscreen.bmp")" = 900x600 ] &&
     ok "a remembered size still applies when the place does not" ||
     fail "a remembered size still applies when the place does not" "$(bmp_size "$G/offscreen.bmp")"
 not_in_file "  a place off the display is not put back" "$G/offscreen.json" '"x": 4000'

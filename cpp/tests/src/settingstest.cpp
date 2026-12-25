@@ -84,6 +84,14 @@ static void push_click(int x, int y) {
     SDL_PushEvent(&u);
 }
 
+// Rolls the mouse wheel over the window: a positive amount is the wheel rolled up.
+static void push_wheel(int amount) {
+    SDL_Event e{};
+    e.type = SDL_MOUSEWHEEL;
+    e.wheel.y = amount;
+    SDL_PushEvent(&e);
+}
+
 static SDL_Rect center_of(const SDL_Rect& r) {
     return {r.x + r.w / 2, r.y + r.h / 2, 1, 1};
 }
@@ -623,17 +631,20 @@ static void test_ui(const AudioData& audio, const std::string& title) {
         check("'F1' replaces the settings modal",
               ui.help_open() && !ui.settings_open());
 
-        // Escape no longer quits, not even with the help overlay open: it leaves
-        // the overlay where it is.  F1 is what closes the overlay.
+        // Escape gives up the overlay too, and never quits: with nothing left to give
+        // up it leaves the window alone.  The 'X' in the corner is the way out.
         push_key(SDLK_ESCAPE);
         ui.run(0.2);
-        check("Esc leaves the help overlay open", ui.help_open());
+        check("Esc closes the help overlay", !ui.help_open());
         t0 = std::chrono::steady_clock::now();
         push_key(SDLK_ESCAPE);
         ui.run(1.0);
         ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                  std::chrono::steady_clock::now() - t0).count();
-        check("Esc with the help overlay open does not quit", ms > 700);
+        check("Esc with nothing open does not quit", ms > 700);
+        push_key(SDLK_F1);
+        ui.run(0.2);
+        check("F1 opens the help overlay again", ui.help_open());
         push_key(SDLK_F1);
         ui.run(0.2);
         check("F1 closes the help overlay", !ui.help_open());
@@ -697,23 +708,30 @@ static void test_ui(const AudioData& audio, const std::string& title) {
         check("three quarters wide, half high", wide.w == 1920 && wide.h == 720);
         SDL_Rect small = window_size_for(1366, 768);
         check("a laptop screen gets 1024 wide and the floor high",
-              small.w == 1024 && small.h == 400);
+              small.w == 1024 && small.h == 560);
         SDL_Rect short_ = window_size_for(1920, 600);
         check("a short display keeps the floor height",
-              short_.h == 400 && short_.w == 1440);
+              short_.h == 560 && short_.w == 1440);
         SDL_Rect tiny = window_size_for(600, 300);
         check("a tiny display keeps the usable floor",
-              tiny.w >= 600 && tiny.h >= 400);
+              tiny.w >= 600 && tiny.h >= 560);
 
-        // Which stored sizes a screen can actually open at.
-        check("a size under the floor is left alone",
-              !remembered_size_usable(400, 300, 1920, 1080));
+        // Which stored sizes a screen can actually open at.  A size under the floor is
+        // still the window the user left: it comes back raised to the floor instead of
+        // being swapped for the size the display would have given.  A size with no
+        // usable number in it, or one bigger than this screen, is the one that is gone.
+        check("a size stored before the 560 px floor still opens",
+              remembered_size_usable(900, 500, 1920, 1080));
+        check("a size under the floor is used, not skipped",
+              remembered_size_usable(400, 300, 1920, 1080));
+        check("a size with no height in it is left alone",
+              !remembered_size_usable(900, 0, 1920, 1080));
         check("a size kept on a bigger monitor is left alone",
               !remembered_size_usable(2000, 1200, 1366, 768));
         check("a size that just fits is used",
               remembered_size_usable(1366, 768, 1366, 768));
-        check("an unmeasurable screen leaves only the floor",
-              remembered_size_usable(2000, 1200, 0, 0));
+        check("an unmeasurable screen leaves only the overshoot test",
+              remembered_size_usable(2000, 1200, 0, 0) && !remembered_size_usable(0, 300, 0, 0));
 
         check("remembering starts off",
               !settings.remember_window() && settings.window().width == 0);
@@ -741,13 +759,155 @@ static void test_ui(const AudioData& audio, const std::string& title) {
         ui.run(0.3);
         check("'w' turns remembering on", settings.remember_window());
 
-        // A stored size opens the next window.
-        settings.set_window(120, 90, 900, 500, true);
+        // A stored size opens the next window.  A stored height below the 560 px floor
+        // opens at the floor: the width the user left it at is kept, only the height that
+        // would have lost the beat panels is raised.
+        settings.set_window(120, 90, 900, 600, true);
         std::unique_ptr<Ui> second = std::make_unique<Ui>(player, settings, title);
         SDL_Rect opened = second->window_geometry();
         check("the stored size opens the next window",
-              opened.w == 900 && opened.h == 500);
+              opened.w == 900 && opened.h == 600);
         second.reset();  // gone before the first window, so SDL is shut down once
+
+        settings.set_window(120, 90, 900, 500, true);
+        second = std::make_unique<Ui>(player, settings, title);
+        opened = second->window_geometry();
+        check("a stored size below the floor opens at the floor",
+              opened.w == 900 && opened.h == 560);
+        second.reset();
+    }
+
+    // 8. The shortcut table in a window too short for it: the wheel steps it one row
+    //    at a time, its bar is dragged, the trough it rides in pages a screenful, and
+    //    a click away from the bar closes the overlay.  A window tall enough for the
+    //    whole table draws no bar at all.
+    {
+        const std::string hpath = tmp("-helpscroll.json");
+        Settings hs(hpath);
+        hs.load();
+        hs.set_remember_window(true);
+        hs.set_window(120, 90, 700, 560, true);  // the shortest window the app opens
+        Ui help_ui(player, hs, title);
+        SDL_Rect live = help_ui.window_geometry();
+        check("the shortest allowed window opens", live.w == 700 && live.h == 560);
+
+        push_key(SDLK_F1);
+        help_ui.run(0.2);
+        const int rows = static_cast<int>(help_table(&hs).size());
+        const int shown = help_ui.help_rows_visible();
+        const int max = help_ui.help_scroll_max();
+        check("F1 opens the shortcut table in the short window", help_ui.help_open());
+        check("a short window shows part of the table", shown > 0 && shown < rows);
+        check("what a short window leaves out is what it can scroll", shown + max == rows);
+        check("the table starts at its first row", help_ui.help_scroll() == 0);
+
+        SDL_Rect trough = help_ui.help_trough();
+        SDL_Rect thumb = help_ui.help_bar();
+        check("the bar is drawn in a short window", trough.w > 0 && thumb.w > 0);
+        const int share = std::max(24, trough.h * shown / rows);
+        check("the thumb covers the share of the table the window shows",
+              thumb.h >= share - 1 && thumb.h <= share + 1 && thumb.y == trough.y);
+
+        for (int i = 0; i < 3; ++i)
+            push_wheel(-1);  // rolled down
+        help_ui.run(0.2);
+        check("the wheel moves the table row by row", help_ui.help_scroll() == 3);
+        check("the thumb travels with the table", help_ui.help_bar().y > trough.y);
+        push_wheel(1);
+        help_ui.run(0.2);
+        check("the wheel rolls back", help_ui.help_scroll() == 2);
+
+        for (int i = 0; i < max + 4; ++i)
+            push_wheel(-1);
+        help_ui.run(0.2);
+        check("the wheel stops at the last row",
+              help_ui.help_scroll() == max && help_ui.help_rows_visible() + max == rows);
+        for (int i = 0; i < max + 4; ++i)
+            push_wheel(1);
+        help_ui.run(0.2);
+        check("and at the first row", help_ui.help_scroll() == 0);
+
+        // Grab the thumb and move the pointer: the thumb follows it, and the rows
+        // follow the thumb.  The press is kept down while the pointer moves.
+        SDL_Rect grab = center_of(help_ui.help_bar());
+        SDL_Event d{};
+        d.type = SDL_MOUSEBUTTONDOWN;
+        d.button.button = SDL_BUTTON_LEFT;
+        d.button.x = grab.x;
+        d.button.y = grab.y;
+        SDL_PushEvent(&d);
+        SDL_Event m{};
+        m.type = SDL_MOUSEMOTION;
+        m.button.x = trough.x;
+        m.button.y = trough.y + trough.h - 1;  // dragged to the bottom of the trough
+        SDL_PushEvent(&m);
+        help_ui.run(0.2);
+        check("dragging the thumb to the bottom of the trough shows the last row",
+              help_ui.help_scroll() == max);
+        m.button.y = trough.y - 60;  // and dragged out past its top
+        SDL_PushEvent(&m);
+        help_ui.run(0.2);
+        check("dragging past either end of the trough stops at the table's ends",
+              help_ui.help_scroll() == 0);
+        SDL_Event u{};
+        u.type = SDL_MOUSEBUTTONUP;
+        u.button.button = SDL_BUTTON_LEFT;
+        u.button.x = grab.x;
+        u.button.y = trough.y;
+        SDL_PushEvent(&u);
+        help_ui.run(0.2);
+        check("letting go leaves the table where it was dragged", help_ui.help_scroll() == 0);
+
+        // A click on the trough, away from the thumb, pages by a screenful: the
+        // screenful is what the window shows, so it lands on the far end here.
+        push_click(trough.x + 2, trough.y + trough.h - 2);
+        help_ui.run(0.2);
+        check("clicking the trough past the thumb pages to the last row",
+              help_ui.help_scroll() == max);
+        push_click(trough.x + 2, trough.y + 2);
+        help_ui.run(0.2);
+        check("clicking the trough above the thumb pages back to the first",
+              help_ui.help_scroll() == 0);
+
+        // The shortcut table never sits between the user and the file: a click
+        // anywhere else in the window closes it.
+        push_click(live.w / 2, live.h / 2);
+        help_ui.run(0.2);
+        check("a click away from the bar closes the shortcut table", !help_ui.help_open());
+    }
+
+    // A window tall enough for the whole table asks for no bar, so the wheel is left
+    // to the waveform zooming it always did.  This window is opened fresh rather than
+    // reusing the one these checks started with: that window was asked to quit by the
+    // 'X' test further up, and a window on its way out draws no overlay to measure.
+    {
+        const std::string tpath = tmp("-tall.json");
+        Settings ts(tpath);
+        ts.load();
+        ts.set_remember_window(true);
+        ts.set_window(120, 90, 1280, 720, true);  // taller than the table needs
+        Ui tall(player, ts, title);
+        SDL_Rect live = tall.window_geometry();
+        check("a window tall enough for the whole table opens",
+              live.w == 1280 && live.h == 720);
+
+        push_key(SDLK_F1);
+        tall.run(0.2);
+        const int rows = static_cast<int>(help_table(&ts).size());
+        check("the shortcut table opens in the tall window", tall.help_open());
+        check("a window with room for the whole table shows every row",
+              tall.help_rows_visible() == rows);
+        check("a window with room for the whole table draws no bar",
+              tall.help_scroll_max() == 0 && tall.help_trough().w == 0 &&
+              tall.help_bar().w == 0);
+
+        push_wheel(-1);
+        tall.run(0.2);
+        check("the wheel has nothing to scroll there", tall.help_scroll() == 0);
+
+        push_key(SDLK_F1);
+        tall.run(0.2);
+        check("F1 closes the shortcut table", !tall.help_open());
     }
 }
 
@@ -1282,11 +1442,11 @@ static void test_tab_base() {
     check("  and the overlay is still there", ui.help_open());
     press(SDLK_ESCAPE);
     check("Escape does not quit with the overlay open", !ui.quitting());
+    check("  and gives up the overlay instead", !ui.help_open());
     press(SDLK_TAB);
-    check("Tab goes back with the overlay still open",
-          !ui.tools_open() && ui.help_open());
+    check("Tab takes the tools back to the waveform", !ui.tools_open());
     press(SDLK_F1);
-    check("F1 closes the overlay", !ui.help_open());
+    check("F1 opens the overlay again", ui.help_open());
 
     check("the number Tab committed is on disk", [&] {
         Settings fresh(path);

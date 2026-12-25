@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
     std::string settings_path;   // hidden testing flag: --settings-path <path>
     bool open_dialog = false;    // hidden testing flag: --open-dialog
     bool show_tools = false;     // hidden testing flag: --show-tools
+    int help_scroll = 0;         // hidden testing flag: --help-scroll <rows>
     bool no_audio = false;
     double autoexit = 0.0;  // hidden testing flag: --autoexit <seconds>
 
@@ -68,6 +69,8 @@ int main(int argc, char** argv) {
             open_dialog = true;
         } else if (args[i] == "--show-tools") {
             show_tools = true;
+        } else if (args[i] == "--help-scroll" && i + 1 < args.size()) {
+            help_scroll = std::atoi(args[++i].c_str());
         } else if (path.empty()) {
             path = args[i];
         }
@@ -169,6 +172,8 @@ int main(int argc, char** argv) {
             ui->request_open_file();  // what the "Load" button does
         if (show_tools)
             ui->set_tools_visible(true);  // the band Tab opens, opened without a key press
+        if (help_scroll > 0)
+            ui->set_help_scroll(help_scroll);  // the shortcut table, scrolled down N rows
         return ui->run(autoexit, dump_path, dump_help, dump_settings);
     } catch (const std::exception& ex) {
         std::fprintf(stderr, "Error: %s\n", ex.what());

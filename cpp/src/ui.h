@@ -28,45 +28,56 @@
 inline constexpr int kBottomPanelHeight = 132;
 
 // The window size a display of this shape gets: 75% of its width and 50% of its
-// height, never below the 600x400 the panel needs and never past the display
-// itself.  Split out of Ui::default_window_size() so the arithmetic is testable
-// without a display.
+// height, never below the 600x560 floor that keeps the beat panels' numbers in
+// the window, and never past the display itself.  Split out of
+// Ui::default_window_size() so the arithmetic is testable without a display.
 SDL_Rect window_size_for(int screen_w, int screen_h);
 
-// Whether a stored window size is one this screen can use: at or above the
-// 600x400 floor and at or below the screen itself (a screen_w of zero says the
-// display could not be measured).  Ui::restore_window_geometry() uses it to
-// ignore geometry left over from another monitor or another build.
+// Whether a stored window size is one this screen can use: at or below the screen
+// it is being restored on (a screen_w of zero says the display could not be
+// measured), and a size under the 600x560 floor still counts - restore_window_geometry
+// raises it to the floor instead of replacing it with the display's own size.
 bool remembered_size_usable(int width, int height, int screen_w, int screen_h);
 
 // A modal box: the natural size when the window can show all of it, otherwise
 // the window minus a margin, always centered in it.
 SDL_Rect modal_box_for(int window_w, int window_h, int natural_w, int natural_h);
 
-// What the shortcut table wants: the width its key and description columns
-// measure in each half of the table, in pixels of text.
-struct HelpColumns {
-    int key_width[2] = {0, 0};
-    int desc_width[2] = {0, 0};
+// One row of the shortcut table: the two texts, and what each of them measures in
+// pixels of text.  The window fills the widths in with its fonts; a test can hand
+// in widths of its own and check the layout without a display.
+struct HelpRow {
+    std::string key, desc;
+    int key_w = 0;
+    int desc_w = 0;
 };
 
-// The shortcut table laid out for a window of this size: how many columns it
-// needs, the box it sits in, and the room each column has.  Every width here is
-// a width in pixels of text, never a scale factor: text is clipped at a column
-// edge when there is truly no room for it, never squeezed.
+// The shortcut table the help overlay draws, in the order it draws it.  The box
+// height, the rows that are visible at once and the scrollbar all work from this
+// count, so nothing is allowed to assume it.
+std::vector<HelpRow> help_table(const Settings* settings);
+
+// The shortcut table laid out as one scrolling column for a window of this size:
+// the box it sits in, the room its key and description columns have, and how many
+// of the rows the window shows at once.  Every width here is a width in pixels of
+// text, never a scale factor: text is clipped at a column edge when there is truly
+// no room for it, never squeezed.
 struct HelpLayout {
     SDL_Rect box;                // the modal box the table is drawn in
-    int columns = 1;             // 1, or 2 when one column does not fit
-    int rows_in_column = 0;      // rows the longest column carries
+    int rows_visible = 0;        // rows shown at once, fewer than the table when it scrolls
     int pad_left = 0;            // box edge to the first key
     int key_gap = 0;             // a key to its description
-    int col_gap = 0;             // one column to the next
     int row_pitch = 0;           // a line of text plus the air above the next
-    int key_width[2] = {0, 0};   // room a column has for its keys
-    int desc_width[2] = {0, 0};  // room a column has for its descriptions
+    int key_width = 0;           // room the column has for its keys
+    int desc_width = 0;          // room the column has for its descriptions
 };
-HelpLayout help_layout_for(int window_w, int window_h, int rows,
-                           const HelpColumns& natural, int line_height);
+HelpLayout help_layout_for(int window_w, int window_h, const std::vector<HelpRow>& rows,
+                           int line_height);
+
+// How far that column can be scrolled down: the rows a window of this size leaves
+// out, zero when it shows every one of them.
+int help_scroll_max_for(int window_w, int window_h, const std::vector<HelpRow>& rows,
+                        int line_height);
 
 // Where the settings panel's columns sit, and how wide its box has to be for a
 // hint to be drawn at the width its own text measures.  The offsets are from the
@@ -167,6 +178,21 @@ public:
     };
     bool settings_open() const { return show_settings_; }
     bool help_open() const { return show_help_; }
+    // Where the shortcut table is scrolled, and how many of its rows this window
+    // shows at once, both recorded by draw_help_overlay(): the tests use them to
+    // check the wheel and the scrollbar move the table without losing the last row.
+    int help_scroll() const { return help_scroll_; }
+    int help_rows_visible() const { return help_visible_; }
+    // How far the table can be scrolled in this window: the rows it does not show.
+    int help_scroll_max() const { return help_scroll_max_; }
+    // The scrollbar as it was drawn in the last frame, which is what the mouse
+    // handlers grab: an empty rect when the window shows every row.
+    SDL_Rect help_trough() const { return help_trough_; }
+    SDL_Rect help_bar() const { return help_bar_; }
+    // Starts the table scrolled to a row rather than at the top: what the hidden
+    // --help-scroll flag exists for, so a frame dump can show the thumb away from
+    // the top of its trough.  draw_help_overlay() keeps it inside the table.
+    void set_help_scroll(int rows) { help_scroll_ = rows; }
     // Which base the band above the bottom panel shows: false is the waveform, true
     // is the tools panel that takes its place (Tab).  The help and settings overlays
     // are not part of this: they sit on top of whichever base is showing.
@@ -280,11 +306,11 @@ public:
         return out;
     }
 
-    // The row of bars the tools panel draws under the sliders: one bar per beat in a
-    // bar, in beat order, each saying which beat it stands for (0-based, the numbering
-    // Metronome::last_beat() reports).  The bar of the beat that just sounded is the
-    // bright one, which is what makes the light travel along the row while the click
-    // runs; none of them is lit while it is stopped.
+    // The beat panels the tools panel draws under the sliders: one panel per beat, in beat
+    // order, each carrying the number of the beat it stands for (0-based, the numbering
+    // Metronome::last_beat() reports).  The panel whose click just sounded is the bright one,
+    // which is what makes the light travel along the row while the click runs; none of them
+    // is lit while it is stopped.
     struct BeatPanel {
         SDL_Rect rect;
         int beat;
@@ -334,6 +360,9 @@ private:
     void handle_key(const SDL_Event& e);
     void handle_left_click(int x, int y);
     void draw_help_overlay();
+    // A thumb being dragged: it follows the pointer down the trough, and the table
+    // follows the thumb.
+    void drag_help_bar(int y);
     void draw_settings_overlay();
     void finish_open_file();
     void set_status(const std::string& message, double seconds);
@@ -395,6 +424,17 @@ private:
 
     bool show_help_ = false;
     bool show_settings_ = false;
+    // The shortcut table scrolled down by this many rows, and what the table looked
+    // like when it was last drawn: how far it can scroll, how many rows fit, and the
+    // trough and thumb the scrollbar is drawn with.  The event loop hit-tests those
+    // two rects instead of measuring the table a second time.
+    int help_scroll_ = 0;
+    int help_scroll_max_ = 0;
+    int help_visible_ = 0;
+    SDL_Rect help_trough_{};
+    SDL_Rect help_bar_{};
+    bool help_drag_ = false;
+    int help_drag_grab_ = 0;
     // What the band above the bottom panel shows: the waveform, or the tools panel
     // that takes its place (Tab).  Help and settings are overlays on top of this.
     bool show_tools_ = false;
