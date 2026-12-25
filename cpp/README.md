@@ -14,18 +14,23 @@ with no file loaded at all — see **Tools: the metronome**.
 ```
 
 Run it without a file and the window still opens - empty, waiting for the **Load**
-button (between **Practice** and **Settings**, in the panel at the bottom right) or
-the `L` key, which ask the desktop's own file dialog (zenity or kdialog, whichever is
-installed; on Windows, the system's own open dialog) and start it in the folder the
-last file came from.  Nothing is linked for that on Linux: the dialog is a short-lived
-child process, and if no such tool exists the window says so instead of failing.
+button (the leftmost of the three buttons at the right end of the panel along the
+bottom) or the `L` key, which ask the desktop's own file dialog (zenity or kdialog,
+whichever is installed; on Windows, the system's own open dialog) and start it in
+the folder the last file came from.  Nothing is linked for that on Linux: the dialog
+is a short-lived child process, and if no such tool exists the window says so
+instead of failing.
+The empty window is also the one place that names the two keys which open everything
+else: under the load hint it prints `Press F1 for help` and `Press TAB for tools`,
+and nothing along the bottom repeats them.
 
 **The name lives in one line.** `src/appinfo.h` defines `kAppName = "Zvuk"`: the
 window title is `Zvuk - <file>`, and `CMakeLists.txt` reads that same constant to
 name the executable (lower-cased, so `zvuk`). Change it, re-run cmake, and both
 follow.  The same header holds `kAppVersion` and `kAppAuthor`: the window prints
-them as two small lines — `Zvuk v0.9` over `Ivan Arsic` — above its `Press F1 for
-help` hint, so a screenshot carries both the build and the attribution.  Bump the
+them as two small lines — `Zvuk v0.9` over `Ivan Arsic` — at the right end of the
+panel along the bottom, level with the first two of the readouts that begin at its
+left end, so a screenshot carries both the build and the attribution.  Bump the
 version in the commit you tag: `appimage.sh` reads `kAppVersion` too and says so when
 the name it derives from git and the version the window prints disagree.
 
@@ -686,8 +691,8 @@ in beat order, the panels filling the panel's width edge to edge.  The panel who
 just sounded is the bright one, so the light walks along the row at the tempo and returns
 to the first panel at every downbeat; the first panel is green because its click sounds
 different from the rest, the others are grey, and none is lit while the click is stopped.
-The row above it is the same beats as thin bars.  Neither row is a control: the bar and
-box above them set the meter, and a click on a panel does nothing.
+It is the meter's only row: the bar and box above it are what set the meter, and a
+click on a panel does nothing.
 
 **It runs with no file loaded.**  A click is synthesised, not played from the file, so
 the metronome has its own output stream — `src/metronome.{h,cpp}`, 44.1 kHz stereo, its
@@ -863,20 +868,30 @@ writer and reads it back, which is what keeps the two sides of the file in agree
 
 The window opens **75% of the display's width** wide and **50% of its height**
 tall.  Each half comes straight from the display, so the shape is what the screen
-says rather than a fixed 16:9:
+says rather than a fixed 16:9, and neither half goes under the **600x560** floor:
 
 ```
-2560x1440 -> 1920x720        1366x768 -> 1024x400        1920x600 -> 1440x400
+2560x1440 -> 1920x720        1366x768 -> 1024x560        1920x1080 -> 1440x560
 ```
 
-Never smaller than 600x400, which is what the waveform plus the bottom panel needs;
-a display that cannot be measured at all falls back to 1280x720 (that is what the
-headless test driver gets, on purpose — `SDL_GetCurrentVideoDriver()` says `dummy`,
-and sizing a real window from its stand-in 1024x768 would be meaningless).
-`PageUp` / `PageDown` scale from there, and with **Remember window** on the size and
-place you last left the window are the ones it opens at - except a size that does not
-fit the screen it is being restored on, which stays where it belongs instead of
-opening a window too big for the monitor.
+600 wide is what the waveform plus the bottom panel needs; 560 tall is what the
+tools band needs.  Its rows ask for 465 px at their easy spacing, and a 560 px
+window leaves 416 px for the band above the 132 px bottom panel, so 49 px has to
+come off somewhere.  It comes off the band's gaps, in stages and a little at a time:
+the gaps between its blocks, then the gap above START, then the gap under each bar,
+then the gap under the group name, then the band's own margins.  The rows keep their
+order at the tighter spacing, and the four beat panels - the last thing allowed to
+give way - keep their 114 x 84 px boxes, so their numbers are drawn at the smallest
+window exactly as they are at the largest.  A display that cannot be measured at all
+falls back to 1280x720 (that is what the headless test driver gets, on purpose —
+`SDL_GetCurrentVideoDriver()` says `dummy`, and sizing a real window from its
+stand-in 1024x768 would be meaningless).  `PageUp` / `PageDown` scale from there and
+stop at the floor, and with **Remember window** on the size and place you last left
+the window are the ones it opens at.  A height stored before this floor existed -
+506 px, say - comes back at the floor with its width and its place kept, because the
+only part of it that has to change is the part that would have lost the beat panels;
+a size too big for the screen it is being restored on is passed over for that
+display's own, rather than opening a window off the monitor.
 
 `window_size_for()` and `remembered_size_usable()` in `src/ui.cpp` hold that
 arithmetic as free functions, so `tests/src/settingstest.cpp` checks them without a
@@ -889,34 +904,48 @@ The help table and the settings panel are sized by the text they hold, measured 
 the fonts they are drawn in: a box is as wide as its widest label, its value or key
 column, and the description or hint beside it.  Nothing is stretched to fit - a
 window too small for a line clips the tail of that line instead of squeezing it, and
-the gaps between columns give way before any text loses pixels.
+the gap between a key and its description gives way before any text loses pixels.
 
-* The help table lists its 23 shortcuts in **one column** when that column fits the
-  window at its natural width, and splits into **two columns** when the window is
-  too narrow or too short for it (the default 1440x720 window takes one column; the
-  1440x540 window a 1920x1080 screen gets takes two).  When a window is too *short*
-  for one column, the air between the rows gives way before the table splits: 7 px of
-  air tightens to 4, and only a column that still overshoots at that floor takes the
-  second column.  The box is never taller than the window either, so a table that
-  cannot be made to fit ends where the box ends rather than hanging off the screen.
+* The help table is **one column that scrolls**: its 24 shortcuts, one under the
+  other, in a box as wide as its widest key and description need (1043 px) and no
+  wider than the window.  The air between the rows is what the table grows with: it
+  spreads to fill the window up to 7 px, so a 1080 px tall window draws the 24 rows at
+  28 px of row pitch and a 720 px one at 26 px, all 24 rows in both.  A window too
+  short for that tightens the air toward its 4 px floor - an 800x600 window draws 20
+  rows at 25 px of pitch - and only the rows that still do not fit at that floor go to
+  the scrollbar.  The shortest window, 560 px tall, shows 18 rows and scrolls through
+  the other 6.  The box is never taller than the window, so a table that cannot be
+  made to fit ends where the box ends rather than hanging off the screen.
+* That scrollbar only exists when there is something to scroll: a 12 px trough at the
+  right edge of the box, with a thumb as tall as the share of the table the window
+  shows (348 px of a 465 px trough in the 700x560 window).  The wheel moves the table
+  a row at a time while the overlay is open, never past its first or last row; a press
+  on the thumb grabs it and dragging follows the mouse, keeping the point the press
+  landed on under the cursor; a press in the trough above or below the thumb pages a
+  screenful.  A click anywhere else in the window closes the table, and so do `Esc`
+  and `F1`.  A window that shows every row draws no bar at all, and the wheel has
+  nothing to scroll there.
 * The settings panel's rows are `label  ON/OFF  hint` for a toggle and
   `label  4  [-] [+]  hint` for a number, the panel as wide as the widest of the
   columns, so a hint such as "auto-save speed" is drawn at the width its own text
   measures.
 
 Neither panel is ever wider than the window it is drawn in.  A help table that does
-not fit gives up its gaps first - 20 px between a key and its description and 20 px
-between two columns, never below 8 and 10 - and only then the tails of the longest
-descriptions; at the 600x400 minimum window the 22 shortcuts cannot all keep their
-natural width, so some tails clip there.  A window too short for the table simply
-ends the column where the box ends.  The settings panel keeps its labels and their
+not fit gives up its gap first - the 20 px between a key and its description tightens
+to 8 - and only then the tails of the longest descriptions.  Keys are never cut: the
+key column is as wide as the widest key at every window size, so at the 600x560
+minimum 17 descriptions lose their tails and no key does, and at 1440x560 the table
+has room for all but one.  The settings panel keeps its labels and their
 values whole and lets the hint column take the loss, which is what
 `settings_columns_for()` reports as `hint_room`.  The `[-]` `[+]` boxes are 33 px
 each and never give way: they belong to the value column, not to the hint.
 
-`help_layout_for()`, `settings_columns_for()` and `modal_box_for()` in `src/ui.cpp`
-hold that layout as free functions, which `tests/src/helpcheck.cpp` checks over a
-range of window sizes without a display in front of it.
+`help_layout_for()`, `help_scroll_max_for()`, `settings_columns_for()` and
+`modal_box_for()` in `src/ui.cpp` hold that layout as free functions, which
+`tests/src/helpcheck.cpp` checks over a range of window sizes without a display in
+front of it; `tests/src/settingstest.cpp` drives a real window at 700x560 and at
+1280x720 through the wheel, a thumb drag, a trough click and a click away, and checks
+what each of them does to the table.
 
 ## Fonts
 
@@ -959,6 +988,9 @@ Extra flags used for automated testing, harmless to leave in:
   `tests/appcheck.sh` and the wine gate use it to have the built program itself draw
   the band, over a file and over an empty window, since no visible key press is
   available to a headless run.
+- `--help-scroll <rows>` — scroll the help table down by that many rows before the
+  frame is saved, so `--dump-help` can show the bottom of the table in a window too
+  short for all of it.
 - `--open-dialog` — open the file dialog immediately, the way pressing the **Load**
   button does.  With `ZVUK_FILE_PICKER=<script>` standing in for zenity/kdialog,
   that is how `tests/appcheck.sh` drives the dialog headlessly.  `ZVUK_FILE_PICKER`

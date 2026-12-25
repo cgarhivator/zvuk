@@ -19,7 +19,8 @@ More details below.
 
 A waveform player that changes speed and pitch while you listen.  The whole file
 is drawn as a waveform, clicking it seeks, `+`/`-` change speed and `Ctrl`+`+`/`-`
-change pitch, `S` opens Settings, **F1** lists the keys.  Speed goes from 0.25x to
+change pitch, `S` opens Settings, **F1** lists the keys in a column the mouse wheel
+scrolls when the window is too short to show all of them.  Speed goes from 0.25x to
 4x, in a step you set in Settings (3% by default), and keeps the pitch; pitch goes
 in semitones and keeps the length.  **Practice** mode (`P`, or the button between
 **Load** and **Settings**) then repeats a looped segment a little faster each time,
@@ -52,7 +53,8 @@ sh cpp/winbuild.sh                # cpp/dist/zvuk-<version>-win64.zip  (cross bu
 - **[THIRD_PARTY.md](THIRD_PARTY.md)** - what the app links and why that fixes the licence.
 
 There is no install step and no config daemon: settings (saved speeds and pitches,
-the folder to start file dialogs in, window position and size, the metronome's tempo
+the folder to start file dialogs in, window position and size - never below the
+600x560 floor the waveform and the tools band need, the metronome's tempo
 and meter) live in `~/.config/zvuk/settings.json` - `%APPDATA%\zvuk\settings.json` on
 Windows - and desktop entries are only created by the AppImage's own "integrate"
 action.
