@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
 // Headless test for the tools panel Tab puts where the waveform is: its layout,
-// the two numbers it holds (typed, stepped, dragged), the 'half' and 'double'
+// the three numbers it holds (typed, stepped, dragged), the 'half' and 'double'
 // boxes beside the tempo, the row of bars that stands for the beats, the tap tempo
 // button, the click that runs from it - Space being that button's key while the
-// band is open -
+// band is open, and so are the +/- keys that step its tempo -
 // the tempo it reads out of a loaded song - 'Get song BPM' beside START, B being its
 // key - and the practice ramp the click climbs a bar at a time, including the three
 // things that make it usable at all: it runs with no file loaded, a file gives up
@@ -66,7 +66,12 @@ static std::string tmp(const char* name) {
     return p;
 }
 
-static void push_key(SDL_Keycode k) {
+// A key, with the modifiers a shortcut is written with.  handle_key reads the modifier
+// state SDL keeps rather than the one carried on the event, so this is the state the
+// key is pushed in.  The default is no modifiers, which is what every other call here wants.
+static void push_key(SDL_Keycode k, int mod = KMOD_NONE) {
+    if (mod)
+        SDL_SetModState(static_cast<SDL_Keymod>(mod));
     SDL_Event d{};
     d.type = SDL_KEYDOWN;
     d.key.keysym.sym = k;
@@ -75,6 +80,8 @@ static void push_key(SDL_Keycode k) {
     u.type = SDL_KEYUP;
     u.key.keysym.sym = k;
     SDL_PushEvent(&u);
+    if (mod)
+        SDL_SetModState(KMOD_NONE);
 }
 
 static void push_click(int x, int y) {
@@ -190,9 +197,18 @@ static Ui::Slider slider_for(const Ui& ui, Ui::Row row) {
     return {};
 }
 
-// The clickable bands of the tools panel, in the order the panel draws them: the
-// tempo's number, the 'Tap tempo' button, the meter's number, START.
+// The bands of the panel's rows, in draw order: what the mouse can click on.
 static std::vector<SDL_Rect> tool_bands(const Ui& ui) { return ui.tool_rows(); }
+
+// The band belonging to one row, as draw_tools_panel() laid it out.  The tests want a
+// row's band rather than the band at a numbered position, because which position that
+// is depends on how many rows the panel has.  A zero-width rect means the row is not there.
+static SDL_Rect band_for(const Ui& ui, Ui::Row row) {
+    for (const Ui::ToolBand& b : ui.tool_bands())
+        if (b.row == row)
+            return b.rect;
+    return {};
+}
 
 // ---------------------------------------------------------------- the panel
 // What Tab replaces, and what it has to offer in its place: the layout the mouse
@@ -208,20 +224,28 @@ static void test_panel(Ui& ui) {
     check("Tab shows the tools", ui.tools_open());
 
     const std::vector<SDL_Rect> rows = ui.tool_rows();
-    check("both numbers, the tap button, START and Get song BPM are clickable",
-          rows.size() == 5);
+    check("the three numbers, the tap button, START and Get song BPM are clickable",
+          rows.size() == 6);
     const std::vector<Ui::Slider> sliders = ui.tool_sliders();
-    check("both numbers have a slider of their own", sliders.size() == 2);
+    check("each number has a slider of its own", sliders.size() == 3);
     check("the tempo slider spans 30 to 250",
           sliders[0].row == Ui::kRowMetroBpm && sliders[0].min == kMinMetroBpm &&
           sliders[0].max == kMaxMetroBpm);
+    check("the tempo's ceiling spans the same range",
+          sliders[1].row == Ui::kRowMetroCap && sliders[1].min == kMinMetroBpm &&
+          sliders[1].max == kMaxMetroBpm);
     check("the meter slider spans 1 to 13",
-          sliders[1].row == Ui::kRowMetroBeats && sliders[1].min == kMinMetroBeats &&
-          sliders[1].max == kMaxMetroBeats);
+          sliders[2].row == Ui::kRowMetroBeats && sliders[2].min == kMinMetroBeats &&
+          sliders[2].max == kMaxMetroBeats);
     check("the sliders are bars, not dots", sliders[0].track.w > 60 && sliders[0].track.h >= 8);
 
     const std::vector<Ui::Stepper> steps = ui.tool_steppers();
-    check("each number has its own [-] and [+]", steps.size() == 4);
+    check("each number has its own [-] and [+]", steps.size() == 6);
+    check("  the tempo's ceiling among them",
+          stepper_for(ui, Ui::kRowMetroCap, -1).rect.w > 0 &&
+          stepper_for(ui, Ui::kRowMetroCap, +1).rect.w > 0);
+    check("  and it is a row of its own, not a second reading of the tempo",
+          band_for(ui, Ui::kRowMetroCap).y != band_for(ui, Ui::kRowMetroBpm).y);
     const std::vector<Ui::OctaveBox> boxes = ui.tool_boxes();
     check("half and double stand beside the tempo's number", boxes.size() == 2);
     const std::vector<Ui::BeatPanel> panels = ui.tool_panels();
@@ -261,20 +285,21 @@ static void test_panel(Ui& ui) {
     // The three buttons are one row rather than three: 'Tap tempo' to the left of START,
     // 'Get song BPM' to its right, each as high as START is.  The row is centred as a row,
     // so START keeps its own width instead of being shrunk to make room.
+    const SDL_Rect tap = band_for(ui, Ui::kRowMetroTap), start = band_for(ui, Ui::kRowMetroRun),
+                   detect = band_for(ui, Ui::kRowMetroDetect);
     check("Get song BPM shares START's row, to its right",
-          rows[4].y == rows[3].y && rows[4].h == rows[3].h &&
-          rows[4].x >= rows[3].x + rows[3].w && rows[4].w > 60);
+          detect.y == start.y && detect.h == start.h &&
+          detect.x >= start.x + start.w && detect.w > 60);
 
     check("Tap tempo shares START's row, to its left",
-          rows[2].y == rows[3].y && rows[2].h == rows[3].h &&
-          rows[2].x + rows[2].w <= rows[3].x && rows[2].w > 60);
+          tap.y == start.y && tap.h == start.h && tap.x + tap.w <= start.x && tap.w > 60);
 
     // 'half' and 'double' are the two boxes beside the tempo's number, one an octave
     // below it and one an octave above.  They are their own click targets, which is why
     // the tempo's own band narrows to the number itself: a press on a box is that box
     // rather than a number being typed.
     if (boxes.size() == 2) {
-        const SDL_Rect half = boxes[0].rect, dbl = boxes[1].rect, number = tool_bands(ui)[0];
+        const SDL_Rect half = boxes[0].rect, dbl = boxes[1].rect, number = band_for(ui, Ui::kRowMetroBpm);
         check("half is the left box, double the right one",
               boxes[0].row == Ui::kRowMetroHalf && boxes[1].row == Ui::kRowMetroDouble &&
               half.x < number.x && dbl.x > number.x + number.w);
@@ -305,7 +330,7 @@ static void test_panel(Ui& ui) {
               panels[0].rect.h >= 4 * slider_for(ui, Ui::kRowMetroBeats).track.h);
         check("  they sit under the bars of the two numbers and above START",
               panels[0].rect.y > meter.y + meter.h &&
-              panels[0].rect.y + panels[0].rect.h < tool_bands(ui)[3].y);
+              panels[0].rect.y + panels[0].rect.h < band_for(ui, Ui::kRowMetroRun).y);
     }
 
     // The bottom panel is part of the window, not of the band Tab swaps: Load,
@@ -323,6 +348,139 @@ static void test_panel(Ui& ui) {
         ui.run(0.1);
         return open && rows_are_settings && !ui.settings_open() && ui.tools_open();
     }());
+}
+
+// Everything the panel hands the mouse has to lie inside the frame it is drawn in.  Its
+// rows, its beat panels and START flow downward from the title while its footer is nailed
+// to the bottom of the box, so a box that does not hold what the rows ask for slides the
+// last of them under the border - where they still answer the click, but nobody can see
+// them.  Checked twice: at the size the window opens at, and at the 560 px floor it will
+// not go below, because a short window answers the extra row by closing the gaps between
+// the rows rather than by overflowing them.
+static void test_panel_fits(Ui& ui) {
+    std::printf("\nThe panel inside its frame\n");
+
+    ui.run(0.2);
+    if (!ui.tools_open()) {
+        push_key(SDLK_TAB);
+        ui.run(0.2);
+    }
+
+    auto fits = [&](const char* stage) {
+        const SDL_Rect box = ui.tools_box();
+        if (box.w <= 0 || box.h <= 0) {
+            std::printf("  %s: the panel drew no frame to measure against\n", stage);
+            return false;
+        }
+        std::vector<std::pair<const char*, SDL_Rect>> parts;
+        for (const Ui::ToolBand& b : ui.tool_bands())
+            parts.push_back({"row", b.rect});
+        for (const Ui::Slider& s : ui.tool_sliders())
+            parts.push_back({"slider", s.track});
+        for (const Ui::Stepper& s : ui.tool_steppers())
+            parts.push_back({"stepper", s.rect});
+        for (const Ui::OctaveBox& b : ui.tool_boxes())
+            parts.push_back({"half/double box", b.rect});
+        for (const Ui::BeatPanel& p : ui.tool_panels())
+            parts.push_back({"beat panel", p.rect});
+
+        // The line that reads the tempo back is nailed to the foot of the frame, so it is
+        // the first thing a panel running out of room gives up.  It has to be there.
+        const SDL_Rect line = ui.tools_reading_line();
+        bool ok = !parts.empty();
+        if (line.w > 0 && line.h > 0)
+            parts.push_back({"reading line", line});
+        else {
+            std::printf("  %s: the panel left the line that reads the tempo back un-drawn\n",
+                        stage);
+            ok = false;
+        }
+        // And the line under it, saying what to do next.  The panel is only ever as wide as
+        // the tempo's row needs, which is not always as wide as a whole sentence is long, so
+        // it is allowed to tell that line the shorter way - but not to lose words out of the
+        // short telling too.
+        const SDL_Rect foot = ui.tools_footer_line();
+        if (foot.w > 0 && foot.h > 0)
+            parts.push_back({"footer line", foot});
+        else {
+            std::printf("  %s: the panel left its footer line un-drawn\n", stage);
+            ok = false;
+        }
+        if (ui.tools_footer_cut()) {
+            std::printf("  %s: the panel cut its footer line off in the middle of a word\n",
+                        stage);
+            ok = false;
+        }
+        for (const std::pair<const char*, SDL_Rect>& part : parts) {
+            const SDL_Rect& r = part.second;
+            // The frame itself is two pixels thick, so a part is inside when it stays
+            // clear of both borders.
+            const bool inside = r.x >= box.x + 2 && r.y >= box.y + 2 &&
+                                r.x + r.w <= box.x + box.w - 2 &&
+                                r.y + r.h <= box.y + box.h - 2;
+            if (!inside)
+                std::printf("  %s: the %s at y=%d..%d stands outside the frame at y=%d..%d\n",
+                            stage, part.first, r.y, r.y + r.h, box.y, box.y + box.h);
+            ok = ok && inside;
+        }
+        // Closing the gaps has to squeeze the rows, not pile them on top of each other.
+        // Two bands may share a height when they stand side by side - 'Tap tempo', START
+        // and 'Get song BPM' are one row of three buttons - so what is not allowed is two
+        // bands claiming the same patch of the panel, where one click would answer to both.
+        const std::vector<SDL_Rect> bands = ui.tool_rows();
+        for (size_t a = 0; a < bands.size(); ++a)
+            for (size_t b = a + 1; b < bands.size(); ++b) {
+                const SDL_Rect& p = bands[a];
+                const SDL_Rect& q = bands[b];
+                const bool cross_x = p.x < q.x + q.w && q.x < p.x + p.w;
+                const bool cross_y = p.y < q.y + q.h && q.y < p.y + p.h;
+                if (cross_x && cross_y) {
+                    std::printf("  %s: band %zu at x=%d..%d y=%d..%d covers band %zu at x=%d..%d y=%d..%d\n",
+                                stage, a, p.x, p.x + p.w, p.y, p.y + p.h, b, q.x, q.x + q.w, q.y,
+                                q.y + q.h);
+                    ok = false;
+                }
+            }
+        std::printf("  %s: window %dx%d, frame %dx%d at y=%d, %zu parts\n", stage,
+                    ui.window_geometry().w, ui.window_geometry().h, box.w, box.h, box.y,
+                    parts.size());
+        return ok;
+    };
+
+    check("every part of the panel is inside its frame", fits("at the opening size"));
+
+    // PageDown is the user's own way down: three steps from a 720 px window is the floor.
+    for (int i = 0; i < 3; ++i) {
+        push_key(SDLK_PAGEDOWN);
+        ui.run(0.1);
+    }
+    const std::vector<Ui::BeatPanel> tall = ui.tool_panels();
+    check("  and still inside it at the shortest window the app allows", fits("at the floor"));
+    // The panels are the last thing the shrinking is allowed to touch, and the gaps give way
+    // far before they do: at the floor they are the same boxes they were at the opening size.
+    check("  the four beat panels keep the boxes they had when the window was open", [&] {
+        const std::vector<Ui::BeatPanel> short_panels = ui.tool_panels();
+        if (short_panels.size() != tall.size())
+            return false;
+        for (size_t i = 0; i < tall.size(); ++i)
+            if (short_panels[i].rect.w != tall[i].rect.w ||
+                short_panels[i].rect.h != tall[i].rect.h) {
+                std::printf("  panel %d: %dx%d when tall, %dx%d when short\n", tall[i].beat,
+                            tall[i].rect.w, tall[i].rect.h, short_panels[i].rect.w,
+                            short_panels[i].rect.h);
+                return false;
+            }
+        return true;
+    }());
+
+    const SDL_Rect opened = ui.window_geometry();
+    for (int i = 0; i < 3; ++i) {
+        push_key(SDLK_PAGEUP);
+        ui.run(0.1);
+    }
+    check("  and inside it again on the way back up", fits("after growing back"));
+    std::printf("  back to %dx%d from %dx%d\n", ui.window_geometry().w,
+                ui.window_geometry().h, opened.w, opened.h);
 }
 
 // ---------------------------------------------------------------- the numbers
@@ -352,6 +510,7 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     };
 
     settings.set_metro_bpm(100);
+    settings.set_metro_cap_bpm(150);
     settings.set_metro_beats(4);
     ui.run(0.2);
 
@@ -362,17 +521,24 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     check_num("[-] moves it back", ui.metro_bpm(), 99);
     stepper(Ui::kRowMetroBeats, +1);
     check_num("[+] on the meter", ui.metro_beats(), 5);
+    stepper(Ui::kRowMetroCap, +1);
+    check_num("[+] on the cap", ui.metro_cap_bpm(), 151);
+    stepper(Ui::kRowMetroCap, -1);
+    stepper(Ui::kRowMetroCap, -1);
+    check_num("[-] moves the cap back", ui.metro_cap_bpm(), 149);
+    check("the cap is the row under the tempo, not somewhere else",
+          band_for(ui, Ui::kRowMetroCap).y > band_for(ui, Ui::kRowMetroBpm).y);
 
     // The ends of the ranges are held.  Typed past them, and stepped past them from
     // the end itself, the number stops rather than running out of the range.
-    click(tool_bands(ui)[0]);  // the tempo's number
+    click(band_for(ui, Ui::kRowMetroBpm));  // the tempo's number
     type("250");
     push_key(SDLK_RETURN);
     ui.run(0.1);
     check_num("a typed tempo of 250 is accepted", ui.metro_bpm(), kMaxMetroBpm);
     stepper(Ui::kRowMetroBpm, +1);
     check_num("  and [+] at the top stops there", ui.metro_bpm(), kMaxMetroBpm);
-    click(tool_bands(ui)[0]);
+    click(band_for(ui, Ui::kRowMetroBpm));
     type("30");
     push_key(SDLK_RETURN);
     ui.run(0.1);
@@ -386,8 +552,30 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
         stepper(Ui::kRowMetroBeats, -1);
     check_num("and at 1", ui.metro_beats(), kMinMetroBeats);
 
+    // The cap is a BPM figure too, so it is held to the same bounds as the tempo it caps,
+    // and it is set the same three ways.
+    click(band_for(ui, Ui::kRowMetroCap));
+    type("132");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    check_num("Enter commits a typed cap", ui.metro_cap_bpm(), 132);
+    click(band_for(ui, Ui::kRowMetroCap));
+    type("999");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    check_num("a typed cap past 250 is clamped", ui.metro_cap_bpm(), kMaxMetroBpm);
+    stepper(Ui::kRowMetroCap, +1);
+    check_num("  and [+] at the top stops there", ui.metro_cap_bpm(), kMaxMetroBpm);
+    click(band_for(ui, Ui::kRowMetroCap));
+    type("1");
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    check_num("a typed cap under 30 is clamped", ui.metro_cap_bpm(), kMinMetroBpm);
+    stepper(Ui::kRowMetroCap, -1);
+    check_num("  and [-] at the bottom stops there", ui.metro_cap_bpm(), kMinMetroBpm);
+
     // Typing: click the number, type it, Enter commits it.
-    click(tool_bands(ui)[0]);
+    click(band_for(ui, Ui::kRowMetroBpm));
     type("135");
     check("a number being typed is not the value yet", ui.metro_bpm() != 135);
     push_key(SDLK_RETURN);
@@ -395,7 +583,7 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     check_num("Enter commits the typed tempo", ui.metro_bpm(), 135);
 
     // A number past the range lands on its end rather than being refused.
-    click(tool_bands(ui)[0]);
+    click(band_for(ui, Ui::kRowMetroBpm));
     type("999");
     push_key(SDLK_RETURN);
     ui.run(0.1);
@@ -403,9 +591,9 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
 
     // Clicking another row's number commits what was typed in the first, so a
     // half-typed number is never quietly thrown away by moving on.
-    click(tool_bands(ui)[0]);
+    click(band_for(ui, Ui::kRowMetroBpm));
     type("120");
-    click(tool_bands(ui)[1]);  // the meter's number, without pressing Enter
+    click(band_for(ui, Ui::kRowMetroBeats));  // the meter's number, without pressing Enter
     check_num("the tempo typed so far was committed", ui.metro_bpm(), 120);
     type("7");  // half-typed, no Enter
     push_key(SDLK_ESCAPE);
@@ -447,6 +635,19 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     ui.run(0.1);
     check_num("the bar is only held while the button is held", ui.metro_bpm(), released);
 
+    // The cap has a bar of its own, the same width as the others: the third row costs the
+    // panel a row of height, not any of the bars their length.
+    const Ui::Slider cap = slider_for(ui, Ui::kRowMetroCap);
+    check("the cap has a bar of its own, as long as the tempo's",
+          cap.track.w > 0 && cap.track.w == bpm.track.w);
+    // And it has no octave boxes beside it, so the whole stretch from the label to the
+    // steppers is where a click types it in.  The tempo's row gives that stretch to its
+    // 'half' and 'double', so there only the number itself is clickable.
+    check("the cap's number is the whole row to click",
+          band_for(ui, Ui::kRowMetroCap).w > band_for(ui, Ui::kRowMetroBpm).w * 2);
+    check("  and the tempo's is only its number",
+          band_for(ui, Ui::kRowMetroBpm).w < 80);
+
     // The bar and the number beside it are read from the one stored value, which is
     // what makes them agree: at either end of the range, and in between.
     auto bar_agrees = [&](Ui& win, Ui::Row row, const char* what) {
@@ -460,41 +661,50 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
             return;
         }
         const Ui::Slider& s = sliders[at];
-        const int value = row == Ui::kRowMetroBpm ? win.metro_bpm() : win.metro_beats();
+        const int value = row == Ui::kRowMetroBpm    ? win.metro_bpm()
+                          : row == Ui::kRowMetroCap ? win.metro_cap_bpm()
+                                                    : win.metro_beats();
         const double want = (value - s.min) / double(std::max(1, s.max - s.min));
         check_near(what, s.fill.w / double(std::max(1, s.track.w - 1)), want, 0.02);
     };
 
     for (const int bpm : {kMinMetroBpm, 140, kMaxMetroBpm}) {
-        click(tool_bands(ui)[0]);
+        click(band_for(ui, Ui::kRowMetroBpm));
         type(std::to_string(bpm));
         push_key(SDLK_RETURN);
         ui.run(0.1);
         bar_agrees(ui, Ui::kRowMetroBpm, "the tempo bar says what the tempo says");
     }
-    click(tool_bands(ui)[1]);
+    click(band_for(ui, Ui::kRowMetroBeats));
     type("7");
     push_key(SDLK_RETURN);
     ui.run(0.1);
     bar_agrees(ui, Ui::kRowMetroBeats, "the meter bar says what the meter says");
+    for (const int bpm : {kMinMetroBpm, 138, kMaxMetroBpm}) {
+        click(band_for(ui, Ui::kRowMetroCap));
+        type(std::to_string(bpm));
+        push_key(SDLK_RETURN);
+        ui.run(0.1);
+        bar_agrees(ui, Ui::kRowMetroCap, "the cap bar says what the cap says");
+    }
 
     // The bars under the sliders are the meter drawn out, so a new meter is a new
     // number of bars, and a bar of one beat is as wide as the panel.
     check("seven beats, seven bars", ui.tool_panels().size() == 7);
-    click(tool_bands(ui)[1]);
+    click(band_for(ui, Ui::kRowMetroBeats));
     type("1");
     push_key(SDLK_RETURN);
     ui.run(0.1);
     check("one beat, one bar filling the panel",
           ui.tool_panels().size() == 1 &&
           ui.tool_panels()[0].rect.w == slider_for(ui, Ui::kRowMetroBeats).track.w);
-    click(tool_bands(ui)[1]);
+    click(band_for(ui, Ui::kRowMetroBeats));
     type("13");
     push_key(SDLK_RETURN);
     ui.run(0.1);
     check("thirteen beats, thirteen bars, none of them narrow",
           ui.tool_panels().size() == 13 && ui.tool_panels()[0].rect.w >= 14);
-    click(tool_bands(ui)[1]);
+    click(band_for(ui, Ui::kRowMetroBeats));
     type("7");
     push_key(SDLK_RETURN);
     ui.run(0.1);
@@ -502,7 +712,8 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     // 'half' and 'double' beside the tempo's number are the octave below and the octave
     // above in one press, which is the answer to a tempo read an octave out.  Each one is
     // quiet at the end of the range it would have to run past, so it is not reported as a
-    // thing to click at all.
+    // thing to click at all.  They are the only two boxes the panel has: the cap's row has
+    // nothing beside its number, which is why that row is clickable from end to end.
     auto box = [&](Ui::Row which) {
         for (const Ui::OctaveBox& b : ui.tool_boxes())
             if (b.row == which) {
@@ -511,7 +722,7 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
             }
         return false;
     };
-    click(tool_bands(ui)[0]);
+    click(band_for(ui, Ui::kRowMetroBpm));
     type("120");
     push_key(SDLK_RETURN);
     ui.run(0.1);
@@ -521,7 +732,7 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     box(Ui::kRowMetroDouble);
     box(Ui::kRowMetroDouble);
     check_num("double takes it back, and past where it started", ui.metro_bpm(), 240);
-    click(tool_bands(ui)[0]);
+    click(band_for(ui, Ui::kRowMetroBpm));
     type("250");
     push_key(SDLK_RETURN);
     ui.run(0.1);
@@ -529,20 +740,20 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     check_num("  and the tempo stays put", ui.metro_bpm(), kMaxMetroBpm);
     check("half still answers there", box(Ui::kRowMetroHalf));
     check_num("  250 to 125", ui.metro_bpm(), 125);
-    click(tool_bands(ui)[0]);
+    click(band_for(ui, Ui::kRowMetroBpm));
     type("30");
     push_key(SDLK_RETURN);
     ui.run(0.1);
     check("half goes quiet at the bottom", !box(Ui::kRowMetroHalf));
     check("double still answers there", box(Ui::kRowMetroDouble));
     check_num("  30 to 60", ui.metro_bpm(), 60);
-    click(tool_bands(ui)[0]);
+    click(band_for(ui, Ui::kRowMetroBpm));
     type("101");
     push_key(SDLK_RETURN);
     ui.run(0.1);
     box(Ui::kRowMetroHalf);
     check_num("an odd tempo halves to the nearest whole beat", ui.metro_bpm(), 51);
-    click(tool_bands(ui)[0]);
+    click(band_for(ui, Ui::kRowMetroBpm));
     type("120");
     push_key(SDLK_RETURN);
     ui.run(0.1);
@@ -550,7 +761,7 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     // A running metronome takes a new number on, it is not restarted by it.
     settings.set_metro_bpm(120);
     ui.run(0.2);
-    click(tool_bands(ui)[3]);  // START
+    click(band_for(ui, Ui::kRowMetroRun));  // START
     check("START runs the click", metro.running());
     stepper(Ui::kRowMetroBpm, +1);
     check("a new tempo while it runs keeps it running", metro.running());
@@ -562,12 +773,105 @@ static void test_numbers(Settings& settings, Ui& ui, Metronome& metro) {
     check("Space stops it", !metro.running());
 }
 
+// ---------------------------------------------------- the tempo's own keys in the band
+// While the band is what is showing, +/- - and the up and down arrows, which are those keys
+// there - belong to the click rather than to the file: they are the same steppers the [-]
+// and [+] boxes are, with the same three rungs the speed and pitch keys have, read as BPM.
+static void test_tempo_keys(Settings& settings, Ui& ui, Metronome& metro) {
+    std::printf("\nStepping the tempo from the keyboard\n");
+
+    // A press, held with its modifiers for as long as the window takes the key in.
+    // handle_key reads the modifier state SDL keeps rather than the one carried on the
+    // event, so the state has to stay up until the event is dispatched - queueing the
+    // key with the modifiers and letting go of them straight away is a plain key.
+    auto press = [&](SDL_Keycode k, int mod = KMOD_NONE, double seconds = 0.1) {
+        if (mod)
+            SDL_SetModState(static_cast<SDL_Keymod>(mod));
+        push_key(k);
+        ui.run(seconds);
+        if (mod)
+            SDL_SetModState(KMOD_NONE);
+    };
+
+    settings.set_metro_bpm(120);
+    settings.set_metro_cap_bpm(kMaxMetroBpm);
+    ui.run(0.2);
+    if (!ui.tools_open())
+        press(SDLK_TAB, KMOD_NONE, 0.2);
+    check("the band is open for this part", ui.tools_open());
+    check("and the click is stopped, so the number is the set one", !metro.running());
+
+    press(SDLK_EQUALS);
+    check_num("+ takes the tempo up one BPM", ui.metro_bpm(), 121);
+    check_num("  and the stored tempo with it", settings.metro_bpm(), 121);
+    press(SDLK_UP);
+    check_num("up is + there", ui.metro_bpm(), 122);
+    press(SDLK_MINUS);
+    check_num("- takes it back one", ui.metro_bpm(), 121);
+    press(SDLK_DOWN);
+    check_num("down is - there", ui.metro_bpm(), 120);
+    press(SDLK_KP_PLUS);
+    check_num("the keypad + as much as the main row's", ui.metro_bpm(), 121);
+    press(SDLK_KP_MINUS);
+    check_num("  and its -", ui.metro_bpm(), 120);
+
+    // Ctrl and Ctrl+Shift are the coarser and the finer press, and the press is read
+    // afresh every time: a plain + after a Ctrl+Shift + is one BPM, not ten again.
+    press(SDLK_EQUALS, KMOD_LCTRL);
+    check_num("Ctrl + is five BPM", ui.metro_bpm(), 125);
+    press(SDLK_MINUS, KMOD_LCTRL);
+    check_num("Ctrl - is five back", ui.metro_bpm(), 120);
+    press(SDLK_UP, KMOD_LCTRL | KMOD_LSHIFT);
+    check_num("Ctrl+Shift is ten BPM", ui.metro_bpm(), 130);
+    press(SDLK_EQUALS, KMOD_LCTRL | KMOD_LSHIFT);
+    check_num("  on the sign as much as on the arrow", ui.metro_bpm(), 140);
+    press(SDLK_DOWN, KMOD_LCTRL | KMOD_LSHIFT);
+    check_num("and the same the other way", ui.metro_bpm(), 130);
+    press(SDLK_EQUALS);
+    check_num("a plain + after them is one", ui.metro_bpm(), 131);
+
+    // They are the tempo row, so they are held where that row is held: at the ends of its
+    // range they stop, exactly as a dimmed [+] or [-] does.
+    for (int i = 0; i < 40; ++i)
+        press(SDLK_EQUALS, KMOD_LCTRL | KMOD_LSHIFT, 0.02);
+    check_num("the keys stop at the top of the range", ui.metro_bpm(), kMaxMetroBpm);
+    for (int i = 0; i < 40; ++i)
+        press(SDLK_MINUS, KMOD_LCTRL | KMOD_LSHIFT, 0.02);
+    check_num("and at the bottom", ui.metro_bpm(), kMinMetroBpm);
+    settings.set_metro_bpm(120);
+    ui.run(0.2);
+
+    // A running click takes them the way it takes the steppers: it keeps running, and the
+    // ladder it is climbing starts over at the new tempo.  This is the press for "a little
+    // faster" while the click is already sounding.
+    press(SDLK_SPACE);
+    check("the click is running", metro.running());
+    press(SDLK_EQUALS, KMOD_LCTRL);
+    check("the keys keep it running", metro.running());
+    check_num("  and take its tempo with them", metro.bpm(), 125);
+    press(SDLK_SPACE);
+    check("  and it stops as usual after", !metro.running());
+
+    // The band closed, the same keys are the file's keys again - and with no file loaded
+    // they are nothing at all, which is what makes the band's claim on them a real one.
+    const int left_at = ui.metro_bpm();
+    press(SDLK_TAB, KMOD_NONE, 0.2);
+    check("the band is closed", !ui.tools_open());
+    for (int i = 0; i < 3; ++i) {
+        press(i ? SDLK_UP : SDLK_EQUALS, KMOD_LCTRL);
+        press(i ? SDLK_DOWN : SDLK_MINUS);
+    }
+    check_num("closed, they leave the tempo where it is", ui.metro_bpm(), left_at);
+    check("  and start nothing", !metro.running());
+    press(SDLK_TAB, KMOD_NONE, 0.2);
+}
+
 // ---------------------------------------------------------------- tap tempo
 // The tempo a hand is keeping, measured from the taps themselves.
 static void test_tap(Settings& settings, Ui& ui) {
     std::printf("\nTap tempo\n");
 
-    const SDL_Rect band = center_of(tool_bands(ui)[2]);  // the 'Tap tempo' button
+    const SDL_Rect band = center_of(band_for(ui, Ui::kRowMetroTap));  // the 'Tap tempo' button
     std::vector<std::chrono::steady_clock::time_point> taps;
 
     auto tap = [&](int ms) {
@@ -632,7 +936,7 @@ static void test_tap(Settings& settings, Ui& ui) {
 static void test_no_file(Ui& ui, Metronome& metro) {
     std::printf("\nThe click with no file\n");
 
-    const SDL_Rect start = center_of(tool_bands(ui)[3]);
+    const SDL_Rect start = center_of(band_for(ui, Ui::kRowMetroRun));
     push_click(start.x, start.y);
     ui.run(0.2);
     check("START runs with no file loaded", metro.running());
@@ -690,7 +994,7 @@ static void test_no_file(Ui& ui, Metronome& metro) {
     // 'Get song BPM' with nothing loaded is dim for a reason: it has no waveform to read,
     // so it leaves the tempo where it is and it certainly does not start the click.
     const int tempo_before = ui.metro_bpm();
-    push_click(center_of(tool_bands(ui)[4]).x, center_of(tool_bands(ui)[4]).y);
+    push_click(center_of(band_for(ui, Ui::kRowMetroDetect)).x, center_of(band_for(ui, Ui::kRowMetroDetect)).y);
     ui.run(0.1);
     check("Get song BPM does nothing with no file", ui.metro_bpm() == tempo_before);
     push_key(SDLK_b);
@@ -716,6 +1020,7 @@ static void test_practice(Ui& ui, Settings& settings, Metronome& metro) {
 
     const int base = 120, step = 3;
     settings.set_metro_bpm(base);
+    settings.set_metro_cap_bpm(kMaxMetroBpm);  // the ladder's ceiling, out of the way for now
     settings.set_metro_beats(4);
     settings.set_practice_step_pct(step);
     if (!ui.tools_open()) {
@@ -788,6 +1093,65 @@ static void test_practice(Ui& ui, Settings& settings, Metronome& metro) {
     ui.run(0.1);
     check("  and stops there", !metro.running() && metro.bpm() == base);
 
+    // The cap row is the ceiling of this ladder.  It is edited the same way the tempo is
+    // while practice is off - the row is there to click either way, only drawn dim - and
+    // the rung it stops the climb at is the one it holds when the ramp is switched on.
+    const SDL_Rect cap_band = band_for(ui, Ui::kRowMetroCap);
+    check("the cap row is there to click while practice is off", cap_band.w > 0 && cap_band.h > 0);
+    const int cap_before = settings.metro_cap_bpm();
+    push_click(center_of(cap_band).x, center_of(cap_band).y);
+    ui.run(0.1);
+    for (char ch : std::string("13")) {
+        push_key(static_cast<SDL_Keycode>(ch));
+        ui.run(0.05);
+    }
+    check("  a cap typed into it is not stored before Enter",
+          settings.metro_cap_bpm() == cap_before);
+    push_key(static_cast<SDL_Keycode>('2'));
+    push_key(SDLK_RETURN);
+    ui.run(0.1);
+    check_num("  and stored once it is committed", settings.metro_cap_bpm(), 132);
+
+    push_key(SDLK_p);  // practice on, with the new ceiling in it
+    ui.run(0.1);
+    check_num("the cap the ramp climbs to is the row's number", metro.practice_cap(), 132);
+    push_key(SDLK_SPACE);  // START
+    ui.run(0.1);
+    check("the run still begins at the set tempo, not at the cap",
+          metro.running() && metro.bpm() == base);
+
+    int climb = base;
+    for (int rep = 1; rep <= 6; ++rep) {
+        climb = std::min(132, base + step * rep);
+        pump_bar(climb);
+    }
+    check_num("  and the ladder stops at the cap instead of climbing on", metro.bpm(), 132);
+    pump_bar(132);
+    check_num("  where it stays, bar after bar", metro.bpm(), 132);
+    push_key(SDLK_SPACE);  // STOP
+    ui.run(0.1);
+    check("stopping leaves the ceiling where it was set",
+          !metro.running() && settings.metro_cap_bpm() == 132);
+    check_num("  and the tempo row still holds the tempo it started from",
+              settings.metro_bpm(), base);
+
+    // The ceiling belongs to the ladder, not to the tempo: a click asked to sound above it
+    // sounds there, exactly as it did before the row existed.  A ceiling can only ever be
+    // lower than the tempo by someone moving the tempo up, which is what this does.
+    settings.set_metro_cap_bpm(100);
+    settings.set_metro_bpm(110);
+    ui.run(0.2);
+    push_key(SDLK_p);  // practice off again: the plain click
+    ui.run(0.1);
+    push_key(SDLK_SPACE);  // START
+    ui.run(0.1);
+    check_num("a tempo above the ceiling still runs at that tempo", metro.bpm(), 110);
+    push_key(SDLK_SPACE);
+    ui.run(0.1);
+    settings.set_metro_cap_bpm(kMaxMetroBpm);
+    settings.set_metro_bpm(base);
+    ui.run(0.2);
+
     // Started once more and left going: the harness closing the window is what has to
     // put the click away, which is the next check in main().
     push_key(SDLK_SPACE);  // START
@@ -843,13 +1207,13 @@ static void test_with_file(const std::string& data) {
     ui.run(0.2);
     check("  and holds its place while the band is open",
           std::fabs(player->current_logical_time() - kept) < 1e-9);
-    auto click = [&](size_t i) {
-        const SDL_Rect c = center_of(tool_bands(ui)[i]);
+    auto click = [&](Ui::Row row) {
+        const SDL_Rect c = center_of(band_for(ui, row));
         push_click(c.x, c.y);
         ui.run(0.1);
     };
 
-    click(3);  // START
+    click(Ui::kRowMetroRun);  // START
     check("START runs the click with a file open", metro.running());
     check("the file is not playing while it runs", player && !player->is_playing());
     check("the file has given up the output", player && player->output_paused());
@@ -878,7 +1242,7 @@ static void test_with_file(const std::string& data) {
     check("  and stops again", !metro.running() && !player->is_playing());
 
     // The click does not follow the panel out of sight.
-    click(3);
+    click(Ui::kRowMetroRun);
     check("and the click starts again", metro.running());
     check("  the file is still paused under it", !player->is_playing());
     push_key(SDLK_TAB);
@@ -893,7 +1257,7 @@ static void test_with_file(const std::string& data) {
     // A file being opened takes the sound card, so the click is put away first.
     push_key(SDLK_TAB);  // the band again, with the file now playing
     ui.run(0.2);
-    click(3);
+    click(Ui::kRowMetroRun);
     check("the click is running before a file is opened", metro.running());
     check("  over a file that was playing when it started", player && !player->is_playing());
     check("opening another file answers", ui.open_file(data, error));
@@ -966,7 +1330,7 @@ static void test_song_bpm(const std::string& data) {
         return opened;
     };
     auto read_it = [&] {
-        const SDL_Rect c = center_of(tool_bands(ui)[4]);
+        const SDL_Rect c = center_of(band_for(ui, Ui::kRowMetroDetect));
         push_click(c.x, c.y);
         ui.run(0.3);  // the reading itself is done in the click, but the panel redraws too
     };
@@ -984,6 +1348,33 @@ static void test_song_bpm(const std::string& data) {
     check("  the panel is still the band it was", ui.tools_open());
     check("  and the reading is the one said back",
           ui.song_bpm().bpm > 127.0 && ui.song_bpm().bpm < 129.0);
+
+    // A reading writes the ceiling too, whatever practice mode is doing.  With practice off
+    // the cap row is drawn quiet, but it is still clicked, dragged and typed in, and it is the
+    // ceiling practice mode finds when it is switched on - so a song read at 128 BPM should not
+    // leave an older one sitting there.  In practice mode the reading is the tempo a climb
+    // would start from, and it fills the ceiling with the same figure: a song keeping 128 BPM is
+    // not a song to climb past, and the ladder stops at it until the row itself is raised.
+    settings.set_metro_cap_bpm(210);
+    ui.run(0.2);
+    read_it();
+    check_num("a reading writes the ceiling with practice off", settings.metro_cap_bpm(), 128);
+    check_num("  and hands it to the click that is not running", metro.practice_cap(), 128);
+    push_key(SDLK_p);
+    ui.run(0.1);
+    check("practice mode is on for the rest of this part", ui.practice_mode());
+    settings.set_metro_bpm(100);
+    settings.set_metro_cap_bpm(210);
+    ui.run(0.2);
+    read_it();
+    check_num("in practice mode the reading still writes the tempo", settings.metro_bpm(), 128);
+    check_num("  and the ceiling to match it", settings.metro_cap_bpm(), 128);
+    check("  where the click would climb no further than the song", metro.practice_cap() == 128);
+    check("  and it starts nothing here either", !metro.running());
+    push_key(SDLK_p);  // practice back off for the readings below
+    ui.run(0.1);
+    settings.set_metro_cap_bpm(kMaxMetroBpm);
+    ui.run(0.2);
 
     // The half or double question, answered by the tempo that was already running: the kit
     // at 96 BPM strikes twice a beat, so 96 and 192 both explain the striking, and at 190
@@ -1054,9 +1445,11 @@ int main(int argc, char** argv) {
         ui.set_metronome(&metro);
 
         test_panel(ui);
+        test_panel_fits(ui);
         test_numbers(settings, ui, metro);
         test_tap(settings, ui);
         test_no_file(ui, metro);
+        test_tempo_keys(settings, ui, metro);
         test_practice(ui, settings, metro);
     }  // ~Ui runs here, with the click still sounding: the window owns that stop
 

@@ -17,6 +17,17 @@ inline constexpr int kMinMetroBpm = 30, kMaxMetroBpm = 250;
 inline constexpr int kDefaultMetroBeats = 4;
 inline constexpr int kMinMetroBeats = 1, kMaxMetroBeats = 13;
 
+// What a practice ladder climbs to when nothing is asked of it: its own ceiling, which
+// is what practice mode did before the tools panel had a "BPM practice cap" row of its own.
+inline constexpr int kDefaultMetroCapBpm = kMaxMetroBpm;
+
+// The three rungs the '+'/'-' and Up/Down keys move the click by while the tools band
+// is showing, one per modifier the way those keys move a song's speed and pitch in the
+// waveform: plain, Ctrl, Ctrl+Shift.  A BPM is a whole number, so the finest rung a
+// tempo has is 1 and the rungs get coarser as the modifiers stack.
+inline constexpr int kMetroKeyStep = 1;
+inline constexpr int kMetroKeyStepCtrl = 5, kMetroKeyStepCtrlShift = 10;
+
 // The metronome's own output stream.  It is nothing to do with the loaded file:
 // a click is synthesised, not played, so the metronome has a rate of its own and
 // works with no file loaded at all.  44100 Hz stereo is what every sound card
@@ -67,16 +78,23 @@ public:
     // Practice mode: the tempo walks itself.  The ladder starts at the tempo that
     // was set and every bar that finishes adds `step_bpm` to it -- the practice
     // step of a song, which adds a percent per repetition, read here as so many
-    // BPM per bar.  It climbs to the tempo ceiling this class already has
-    // (kMaxMetroBpm) rather than to the "Practice max %" row, which belongs to a
-    // song's speed.  `base_bpm()` is the tempo the ladder started from: START
+    // BPM per bar.  `max_bpm` is where it stops climbing, the tools panel's "BPM practice cap"
+    // row; left alone it is this class's own ceiling (kMaxMetroBpm).  A cap lower than
+    // the tempo the ladder starts from simply holds that tempo: the click runs at the
+    // base and does not climb, exactly as a song's practice cap holds its speed.
+    // `base_bpm()` is the tempo the ladder started from: START
     // begins at it and STOP puts it back, so a run leaves the tempo it was given.
-    void set_practice(bool on, int step_bpm);
+    void set_practice(bool on, int step_bpm, int max_bpm = kDefaultMetroCapBpm);
     // A different step from here on: the ladder is re-anchored on the tempo it has
     // already reached, so changing the step mid-run never drops the click back down.
     void set_practice_ramp(int step_bpm);
+    // A different ceiling from here on, taken at the next bar: a ladder that has
+    // already climbed past the new cap comes back down to it rather than keeping a
+    // tempo the cap now says is too high.
+    void set_practice_cap(int max_bpm);
     bool practice_mode() const;
     int practice_step_bpm() const;
+    int practice_cap() const;
     int base_bpm() const;
     // Which bar of the ladder is playing, counting from 1; 0 with practice off.
     int practice_rep() const;
@@ -129,11 +147,12 @@ private:
     std::atomic<int> last_beat_{-1};
 
     // The practice ladder, read once per bar by render(): the step it adds, the
-    // tempo it started from, and which bar is playing.  Only render() advances
-    // `practice_rep_`, so a bar is never counted twice or skipped.
+    // tempo it started from, where it stops climbing, and which bar is playing.  Only
+    // render() advances `practice_rep_`, so a bar is never counted twice or skipped.
     std::atomic<bool> practice_{false};
     std::atomic<int> step_bpm_{1};
     std::atomic<int> base_bpm_{kDefaultMetroBpm};
+    std::atomic<int> cap_bpm_{kDefaultMetroCapBpm};
     std::atomic<int> practice_rep_{1};
 
     // One click each, laid out at construction from sr_: an accented downbeat and

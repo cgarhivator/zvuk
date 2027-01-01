@@ -81,7 +81,12 @@ public:
     // is the "speed step %" setting the UI passes (1..10 percentage points of 1.00x).
     void bump_speed(double delta);
     void bump_pitch(double semitones);
-    // '0' / numpad 0: back to 1.00x speed and 0 semitones pitch.
+    // '0' / numpad 0: back to 1.00x speed.  The stored speed of the file goes with it,
+    // because a speed reset says "this file starts fresh" about the speed.
+    void reset_speed();
+    // 'Ctrl+0': the pitch half as well, back to 0 semitones and its stored value too.
+    void reset_pitch();
+    // Both halves, which is what 'Ctrl+0' is.
     void reset_speed_pitch();
 
     // Practice mode: every repetition of the in/out loop is played a little

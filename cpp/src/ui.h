@@ -43,34 +43,56 @@ bool remembered_size_usable(int width, int height, int screen_w, int screen_h);
 // the window minus a margin, always centered in it.
 SDL_Rect modal_box_for(int window_w, int window_h, int natural_w, int natural_h);
 
+// The air the shortcut table breathes with: every line keeps kHelpRowAir above the
+// next, and the two places it is drawn thicker - above a section heading, and at the
+// break between the subsections that sit inside one section - ask for more.  All
+// three are the same at every window size: a window too short for the table cuts
+// lines and scrolls them rather than tightening the gaps.
+//
+// kHelpSectionAir is the one to hand-tune: 55 px here matches the layout the menu
+// was drawn to, so the whole table wants 965 px, needs a window about 985 px tall to
+// show all 24 lines at once, and shows 15 of them at 1280x720.  11 px is the tight
+// alternative - the table then fits in 833 px and shows 19 lines at 1280x720 - at the
+// cost of heading gaps barely wider than the gaps between lines.
+inline constexpr int kHelpRowAir = 7, kHelpSectionAir = 55, kHelpGroupAir = 20;
+
 // One row of the shortcut table: the two texts, and what each of them measures in
 // pixels of text.  The window fills the widths in with its fonts; a test can hand
-// in widths of its own and check the layout without a display.
+// in widths of its own and check the layout without a display.  A `head` row is the
+// heading of a section: it takes a line of its own, is centered in the box in the
+// title's style, and takes no part in the key and description columns.  `air` is the
+// extra air a row asks for above it, on top of the gap every row keeps.
 struct HelpRow {
     std::string key, desc;
     int key_w = 0;
     int desc_w = 0;
+    bool head = false;
+    int air = 0;
 };
 
-// The shortcut table the help overlay draws, in the order it draws it.  The box
-// height, the rows that are visible at once and the scrollbar all work from this
-// count, so nothing is allowed to assume it.
+// The shortcut table the help overlay draws, in the order it draws it: the lines in
+// their sections, with a heading line above each section.  The box height, the lines
+// that are visible at once and the scrollbar all work from this count, so nothing is
+// allowed to assume it.
 std::vector<HelpRow> help_table(const Settings* settings);
 
 // The shortcut table laid out as one scrolling column for a window of this size:
 // the box it sits in, the room its key and description columns have, and how many
-// of the rows the window shows at once.  Every width here is a width in pixels of
+// of its lines the window shows at once.  Every width here is a width in pixels of
 // text, never a scale factor: text is clipped at a column edge when there is truly
 // no room for it, never squeezed.
 struct HelpLayout {
     SDL_Rect box;                // the modal box the table is drawn in
-    int rows_visible = 0;        // rows shown at once, fewer than the table when it scrolls
+    int rows_visible = 0;        // lines shown at once, fewer than the table when it scrolls
     int pad_left = 0;            // box edge to the first key
     int key_gap = 0;             // a key to its description
     int row_pitch = 0;           // a line of text plus the air above the next
+    int natural_height = 0;      // the height the whole table wants, at this font
     int key_width = 0;           // room the column has for its keys
     int desc_width = 0;          // room the column has for its descriptions
 };
+// The rows here are the table's lines, section headings included: they count as
+// lines, take the air above them, and are cut and scrolled like any other line.
 HelpLayout help_layout_for(int window_w, int window_h, const std::vector<HelpRow>& rows,
                            int line_height);
 
@@ -162,10 +184,12 @@ public:
         kRowSkipStep,
         kRowReset,
         // The tools panel's own rows, which the settings rows above them have
-        // nothing to do with: the two numbers the metronome runs at, the tap tempo
+        // nothing to do with: the three numbers the metronome runs at (the tempo,
+        // the tempo practice may climb up to, the beats in a bar), the tap tempo
         // button, the button that starts or stops it, and the button that measures a
         // tempo out of the loaded file.
         kRowMetroBpm,
+        kRowMetroCap,
         kRowMetroBeats,
         kRowMetroTap,
         kRowMetroRun,
@@ -207,6 +231,7 @@ public:
     void set_metronome(Metronome* metronome) { metronome_ = metronome; }
     bool metronome_running() const { return metronome_ && metronome_->running(); }
     int metro_bpm() const { return settings_->metro_bpm(); }
+    int metro_cap_bpm() const { return settings_->metro_cap_bpm(); }
     int metro_beats() const { return settings_->metro_beats(); }
     // The last reading 'Get song BPM' made, for the line under the buttons and for
     // a harness: the tempo it measured, and the octave of it it did not keep.
@@ -267,6 +292,19 @@ public:
                 out.push_back(hit.rect);
         return out;
     }
+    // The same bands with the row each one belongs to, which is how a test picks a
+    // row's band out of the panel instead of counting which position it came at.
+    struct ToolBand {
+        SDL_Rect rect;
+        Row row;
+    };
+    std::vector<ToolBand> tool_bands() const {
+        std::vector<ToolBand> out;
+        for (const HitRow& hit : hit_rows_)
+            if (is_tools_row(hit.row))
+                out.push_back({hit.rect, hit.row});
+        return out;
+    }
     std::vector<Stepper> tool_steppers() const {
         std::vector<Stepper> out;
         for (const HitStep& hit : hit_steps_)
@@ -316,6 +354,25 @@ public:
         int beat;
     };
     const std::vector<BeatPanel>& tool_panels() const { return tool_panels_; }
+
+    // The panel's own frame, as draw_tools_panel() laid it out: the bordered box every
+    // one of the parts above is drawn inside.  Empty while the band is not showing the
+    // tools, which is why the parts and the box are read in the same frame.
+    SDL_Rect tools_box() const { return tools_box_; }
+
+    // The line at the foot of the panel that reads the tempo back, as draw_tools_panel()
+    // laid it out.  Empty when the panel was too short to draw it: the buttons keep their
+    // place and the reading is what goes, so an empty rect here says the panel ran out of
+    // room rather than that nothing was measured.
+    SDL_Rect tools_reading_line() const { return tools_bpm_line_; }
+
+    // The line under it, telling the player what to do next.  `tools_footer_cut()` says
+    // whether what is drawn is all of the line the panel decided to say: a sentence wider
+    // than the panel is told the short way (see draw_tools_panel), so a cut here is the
+    // panel losing words it had no shorter telling of, which is what the panel-fit test
+    // holds it to never being.
+    SDL_Rect tools_footer_line() const { return tools_footer_line_; }
+    bool tools_footer_cut() const { return tools_footer_cut_; }
 
 private:
     void init(const std::string& title);
@@ -469,6 +526,10 @@ private:
     };
     std::vector<HitBox> hit_boxes_;
     std::vector<BeatPanel> tool_panels_;
+    SDL_Rect tools_box_{};  // the frame those parts are drawn inside, empty with no panel
+    SDL_Rect tools_bpm_line_{};  // the tempo read back at the foot of that frame
+    SDL_Rect tools_footer_line_{};  // and the line under it, saying what to do next
+    bool tools_footer_cut_ = false;  // ...whole of which the panel had room to show
     // A slider being dragged: which row its track belongs to, and the track's own x
     // and width, so a motion event can be turned back into a number.  drag_row_ is
     // -1 between presses.
@@ -492,6 +553,10 @@ private:
     void cancel_edit();
     void step_number(Row row, int delta);
     void scale_bpm(double factor);  // 'half' and 'double', kept inside the row's bounds
+    // The '+'/'-' and Up/Down keys while the tools band is showing: the tempo the click
+    // runs at, moved by the rung the modifiers ask for (1, 5 or 10 BPM).
+    void bump_metronome_tempo(int delta);
+    int metronome_key_step(bool ctrl, bool shift) const;
     // The bounds a typed number is clamped to, the value the row holds now, and
     // the settings call that records a new one.
     int row_min(Row row) const;

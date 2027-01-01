@@ -5,9 +5,10 @@
 // click on the rest, follow the tempo and bar length it is given, keep playing a
 // click that runs across several output buffers, follow a tempo change mid-run, and
 // be silent when it is not running.  In practice mode every measure that finishes
-// adds the practice step to the tempo the next one plays at, up to the tempo the
-// metronome goes to, and stopping puts the tempo that was set back.  Nothing here
-// opens a sound card.
+// adds the practice step to the tempo the next one plays at, up to the cap the
+// practice settings give the ladder (the metronome's 250 BPM when none is asked
+// for), and stopping puts the tempo that was set back.  Nothing here opens a sound
+// card.
 //
 //   t_metronome
 #include "metronome.h"
@@ -119,7 +120,10 @@ long long period_at(int bpm) { return 60LL * kMetroSampleRate / bpm; }
 // left out of the measurement rather than guessed at.
 struct Bar {
     std::vector<Onset> clicks;
-    std::vector<Onset>::const_iterator next_accent;  // the downbeat of the bar after
+    long long next_accent = 0;  // the frame of the downbeat of the bar after.  A frame
+                                // rather than an iterator into the accent list: a Bar
+                                // outlives the list it was cut from whenever that list
+                                // was a temporary, and the compiler cannot warn about it.
 };
 
 std::vector<Bar> bars(const std::vector<Onset>& got, const std::vector<Onset>& acc) {
@@ -133,7 +137,7 @@ std::vector<Bar> bars(const std::vector<Onset>& got, const std::vector<Onset>& a
                 break;
             bar.clicks.push_back(o);
         }
-        bar.next_accent = acc.begin() + static_cast<long>(i + 1);
+        bar.next_accent = acc[i + 1].frame;
         out.push_back(bar);
     }
     return out;
@@ -147,7 +151,7 @@ std::vector<Bar> bars(const std::vector<Onset>& got, const std::vector<Onset>& a
 double measured_bar_bpm(const Bar& bar) {
     if (bar.clicks.empty())
         return 0.0;
-    const double span = static_cast<double>(bar.next_accent->frame - bar.clicks.front().frame);
+    const double span = static_cast<double>(bar.next_accent - bar.clicks.front().frame);
     return 60.0 * kMetroSampleRate * static_cast<double>(bar.clicks.size()) / span;
 }
 
@@ -485,6 +489,108 @@ int main() {
         std::printf("  OK  248 BPM with 5 a bar caps at %d BPM: %zu bars to bar %d, none "
                     "faster, and stop puts 248 back\n",
                     kMaxMetroBpm, bs.size(), capped_rep);
+    }
+
+    // The ceiling is a setting now, not the metronome's top speed: a lower cap stops
+    // the ladder at the cap, and the tempo that was set is what stopping puts back.
+    {
+        Metronome m(kMetroSampleRate, true);
+        m.set_bpm(100);
+        m.set_beats(4);
+        m.set_practice(true, 10, 140);
+        m.start();
+        if (m.practice_cap() != 140)
+            fail("cap 140: practice_cap() is " + std::to_string(m.practice_cap()));
+        Samples s;
+        pump(m, s, 1200, 512);  // 12.8 s: 100, 110, 120, 130, then 140 and no further
+        if (m.bpm() != 140)
+            fail("cap 140: bpm() is " + std::to_string(m.bpm()) + " mid-run, expected the cap");
+        const int capped_rep = m.practice_rep();
+        m.stop();
+        const std::vector<Onset> got = onsets(s), acc = accents(got);
+        const std::vector<Bar> bs = bars(got, acc);
+        if (bs.size() < 5)
+            fail("cap 140: only " + std::to_string(bs.size()) + " full bars");
+        for (size_t i = 1; i < bs.size(); ++i) {
+            const double bpm = measured_bar_bpm(bs[i]);
+            if (bpm > 141.0)
+                fail("cap 140: bar " + std::to_string(i + 1) + " plays at " +
+                     std::to_string(bpm) + " BPM, above the cap");
+        }
+        // The bars it has time for at the end are the capped ones.
+        for (size_t i = bs.size() - 2; i < bs.size(); ++i) {
+            const double bpm = measured_bar_bpm(bs[i]);
+            if (std::fabs(bpm - 140) > 1.0)
+                fail("cap 140: bar " + std::to_string(i + 1) + " plays at " +
+                     std::to_string(bpm) + " BPM, expected the cap");
+        }
+        if (m.bpm() != 100)
+            fail("cap 140: stop left " + std::to_string(m.bpm()) +
+                 " BPM, expected the 100 it was set to");
+        std::printf("  OK  100 BPM with 10 a bar and a cap of 140 climbs to bar %d at the "
+                    "cap and no further\n", capped_rep);
+    }
+
+    // A cap only ever stops the ladder climbing.  A tempo faster than the cap is one
+    // the player chose, so the cap does not pull it down.
+    {
+        Metronome m(kMetroSampleRate, true);
+        m.set_bpm(200);
+        m.set_beats(4);
+        m.set_practice(true, 5, 120);
+        m.start();
+        Samples s;
+        pump(m, s, 500, 512);  // 5.3 s at 200 BPM: several whole bars
+        if (m.bpm() != 200)
+            fail("a cap of 120 beside a tempo of 200: bpm() is " + std::to_string(m.bpm()));
+        m.stop();
+        const std::vector<Onset> got = onsets(s), acc = accents(got);
+        const std::vector<Bar> bs = bars(got, acc);
+        if (bs.size() < 4)
+            fail("a cap of 120 beside a tempo of 200: only " + std::to_string(bs.size()) +
+                 " full bars");
+        for (const Bar& bar : bs) {
+            const double bpm = measured_bar_bpm(bar);
+            if (std::fabs(bpm - 200) > 1.0)
+                fail("a cap of 120 beside a tempo of 200: a bar plays at " +
+                     std::to_string(bpm) + " BPM");
+        }
+        if (m.bpm() != 200)
+            fail("a cap of 120 beside a tempo of 200: stop left " + std::to_string(m.bpm()) +
+                 " BPM");
+        std::printf("  OK  a cap of 120 beside a tempo of 200 keeps 200: the cap is a "
+                    "ceiling on the ladder, not a speed limit on the number\n");
+    }
+
+    // Raising or lowering the cap while a run is going takes the ladder over from the
+    // next bar, and it does not restart the climb the way changing the step does.
+    {
+        Metronome m(kMetroSampleRate, true);
+        m.set_bpm(100);
+        m.set_beats(4);
+        m.set_practice(true, 10);
+        m.start();
+        Samples s;
+        pump(m, s, 100, 512);  // 2.34 s: still inside the first bar at 100 BPM
+        m.set_practice_cap(120);
+        pump(m, s, 900, 512);  // 9.6 s more: the ladder climbs 100, 110, stops at 120
+        if (m.bpm() != 120)
+            fail("a cap set mid-run: bpm() is " + std::to_string(m.bpm()) +
+                 ", expected the 120 the cap is");
+        const int rep = m.practice_rep();
+        const int bpm = m.bpm();
+        m.stop();
+        const std::vector<Bar> bs = bars(onsets(s), accents(onsets(s)));
+        if (bs.size() < 4)
+            fail("a cap set mid-run: only " + std::to_string(bs.size()) + " full bars");
+        for (size_t i = 2; i < bs.size(); ++i) {
+            const double measured = measured_bar_bpm(bs[i]);
+            if (std::fabs(measured - 120) > 1.0)
+                fail("a cap set mid-run: bar " + std::to_string(i + 1) + " plays at " +
+                     std::to_string(measured) + " BPM");
+        }
+        std::printf("  OK  a cap of 120 set during the first bar holds bar %d at %d BPM: "
+                    "the ladder climbs 100, 110 and stops at the cap\n", rep, bpm);
     }
 
     // What a repetition is follows the bar length: with one beat to the bar every

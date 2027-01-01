@@ -197,25 +197,28 @@ static void test_numeric_settings() {
     const std::string path = tmp("-percent.json");
     {
         Settings s(path);
-        check("defaults are 3 / 1 / 100 / 1 s / 100 bpm / 4 beats",
+        check("defaults are 3 / 1 / 100 / 1 s / 100 bpm / 250 bpm cap / 4 beats",
               s.speed_step_pct() == 3 && s.practice_step_pct() == 1 &&
               s.practice_max_pct() == 100 && s.skip_step_sec() == 1 &&
-              s.metro_bpm() == 100 && s.metro_beats() == 4);
+              s.metro_bpm() == 100 && s.metro_cap_bpm() == 250 &&
+              s.metro_beats() == 4);
         check("an empty store keeps the defaults", !s.load() &&
                s.speed_step_pct() == 3 && s.practice_max_pct() == 100 &&
                s.skip_step_sec() == 1 && s.metro_bpm() == 100 &&
-               s.metro_beats() == 4);
+               s.metro_cap_bpm() == 250 && s.metro_beats() == 4);
 
         s.set_speed_step_pct(7);
         s.set_practice_step_pct(4);
         s.set_practice_max_pct(140);
         s.set_skip_step_sec(15);
         s.set_metro_bpm(96);
+        s.set_metro_cap_bpm(140);
         s.set_metro_beats(3);
         check("setters hold their values",
               s.speed_step_pct() == 7 && s.practice_step_pct() == 4 &&
               s.practice_max_pct() == 140 && s.skip_step_sec() == 15 &&
-              s.metro_bpm() == 96 && s.metro_beats() == 3);
+              s.metro_bpm() == 96 && s.metro_cap_bpm() == 140 &&
+              s.metro_beats() == 3);
 
         // Out of range is clamped, both ways: the UI can hand over whatever was
         // typed and read the answer back.
@@ -224,30 +227,39 @@ static void test_numeric_settings() {
         s.set_practice_max_pct(0);
         s.set_skip_step_sec(0);
         s.set_metro_bpm(0);
+        s.set_metro_cap_bpm(0);
         s.set_metro_beats(0);
         check("the low ends of the ranges",
               s.speed_step_pct() == 1 && s.practice_step_pct() == 1 &&
               s.practice_max_pct() == 50 && s.skip_step_sec() == 1 &&
-              s.metro_bpm() == 30 && s.metro_beats() == 1);
+              s.metro_bpm() == 30 && s.metro_cap_bpm() == 30 &&
+              s.metro_beats() == 1);
         s.set_speed_step_pct(999);
         s.set_practice_step_pct(999);
         s.set_practice_max_pct(999);
         s.set_skip_step_sec(999);
         s.set_metro_bpm(999);
+        s.set_metro_cap_bpm(999);
         s.set_metro_beats(999);
         check("the high ends of the ranges",
               s.speed_step_pct() == 10 && s.practice_step_pct() == 5 &&
               s.practice_max_pct() == 150 && s.skip_step_sec() == 60 &&
-              s.metro_bpm() == 250 && s.metro_beats() == 13);
+              s.metro_bpm() == 250 && s.metro_cap_bpm() == 250 &&
+              s.metro_beats() == 13);
+
+        // And it is stored apart from the tempo it caps: 160 is what the next
+        // process reads back, not the 250 it happens to also be the default of.
+        s.set_metro_cap_bpm(160);
+        check("the cap holds a value of its own", s.metro_cap_bpm() == 160);
     }
 
     {
         Settings s(path);
-        check("the six settings reload from disk",
+        check("the seven settings reload from disk",
               s.load() && s.speed_step_pct() == 10 &&
               s.practice_step_pct() == 5 && s.practice_max_pct() == 150 &&
               s.skip_step_sec() == 60 && s.metro_bpm() == 250 &&
-              s.metro_beats() == 13);
+              s.metro_cap_bpm() == 160 && s.metro_beats() == 13);
     }
 
     {
@@ -256,7 +268,8 @@ static void test_numeric_settings() {
         std::ofstream f(path);
         f << "{\"speed_step_pct\": 3.7, \"practice_step_pct\": 99,\n"
              " \"practice_max_pct\": \"one hundred and ten\",\n"
-             " \"skip_step_sec\": 12.4, \"metro_bpm\": 101.6, \"metro_beats\": 40}\n";
+             " \"skip_step_sec\": 12.4, \"metro_bpm\": 101.6,\n"
+             " \"metro_cap_bpm\": 138.4, \"metro_beats\": 40}\n";
         f.close();
         Settings s(path);
         check("a hand-written file loads", s.load());
@@ -265,6 +278,7 @@ static void test_numeric_settings() {
         check("a word falls back to 100", s.practice_max_pct() == 100);
         check("12.4 rounds to 12 s", s.skip_step_sec() == 12);
         check("101.6 rounds to 102 bpm", s.metro_bpm() == 102);
+        check("138.4 rounds to 138 bpm", s.metro_cap_bpm() == 138);
         check("40 beats clamps to 13", s.metro_beats() == 13);
 
         s.save();
@@ -274,7 +288,8 @@ static void test_numeric_settings() {
               repaired.practice_step_pct() == 5 &&
               repaired.practice_max_pct() == 100 &&
               repaired.skip_step_sec() == 12 &&
-              repaired.metro_bpm() == 102 && repaired.metro_beats() == 13);
+              repaired.metro_bpm() == 102 && repaired.metro_cap_bpm() == 138 &&
+              repaired.metro_beats() == 13);
     }
 
     {
@@ -286,7 +301,8 @@ static void test_numeric_settings() {
         check("missing keys keep the defaults",
               s.load() && s.speed_step_pct() == 3 && s.practice_step_pct() == 1 &&
               s.practice_max_pct() == 100 && s.skip_step_sec() == 1 &&
-              s.metro_bpm() == 100 && s.metro_beats() == 4);
+              s.metro_bpm() == 100 && s.metro_cap_bpm() == 250 &&
+              s.metro_beats() == 4);
     }
 
     {
@@ -749,15 +765,13 @@ static void test_ui(const AudioData& audio, const std::string& title) {
             return fresh.remember_window() && fresh.window().width == live.w;
         }());
 
-        push_key(SDLK_w);  // 'w' is the shortcut for the row
-        ui.run(0.3);
-        check("'w' turns remembering off", !settings.remember_window());
+        click_row(ui, Ui::kRowRemember);  // the row is the only way to switch it: no key
+        check("clicking the row again turns remembering off", !settings.remember_window());
         check("turning it off drops the stored window",
               settings.window().width == 0);
 
-        push_key(SDLK_w);
-        ui.run(0.3);
-        check("'w' turns remembering on", settings.remember_window());
+        click_row(ui, Ui::kRowRemember);
+        check("a third click turns remembering back on", settings.remember_window());
 
         // A stored size opens the next window.  A stored height below the 560 px floor
         // opens at the floor: the width the user left it at is kept, only the height that
@@ -858,15 +872,27 @@ static void test_ui(const AudioData& audio, const std::string& title) {
         help_ui.run(0.2);
         check("letting go leaves the table where it was dragged", help_ui.help_scroll() == 0);
 
-        // A click on the trough, away from the thumb, pages by a screenful: the
-        // screenful is what the window shows, so it lands on the far end here.
+        // A click on the trough, away from the thumb, pages by a screenful - what the
+        // window shows - rather than jumping to the end, which a window this short
+        // cannot show in one go.  So it moves by that screenful, and stops at the last
+        // row when the next screenful would run past it.  The same holds upward: a
+        // window that can show more rows than there are to scroll (this one shows 13 of
+        // 24, so it only has 11 to scroll) reaches the first row on the first page up.
         push_click(trough.x + 2, trough.y + trough.h - 2);
         help_ui.run(0.2);
-        check("clicking the trough past the thumb pages to the last row",
+        check("clicking the trough past the thumb pages down by what the window shows",
+              help_ui.help_scroll() == std::min(shown, max));
+        push_click(trough.x + 2, trough.y + trough.h - 2);
+        help_ui.run(0.2);
+        check("a page that would run past the end stops at the last row",
               help_ui.help_scroll() == max);
         push_click(trough.x + 2, trough.y + 2);
         help_ui.run(0.2);
-        check("clicking the trough above the thumb pages back to the first",
+        check("clicking the trough above the thumb pages back up",
+              help_ui.help_scroll() == std::max(0, max - shown));
+        push_click(trough.x + 2, trough.y + 2);
+        help_ui.run(0.2);
+        check("a page that would run past the start stops at the first row",
               help_ui.help_scroll() == 0);
 
         // The shortcut table never sits between the user and the file: a click
@@ -877,19 +903,21 @@ static void test_ui(const AudioData& audio, const std::string& title) {
     }
 
     // A window tall enough for the whole table asks for no bar, so the wheel is left
-    // to the waveform zooming it always did.  This window is opened fresh rather than
-    // reusing the one these checks started with: that window was asked to quit by the
-    // 'X' test further up, and a window on its way out draws no overlay to measure.
+    // to the waveform zooming it always did.  "Tall enough" is the height the table's
+    // air asks for - see helpcheck, which measures it - and this window is opened fresh
+    // rather than reusing the one these checks started with: that window was asked to
+    // quit by the 'X' test further up, and a window on its way out draws no overlay to
+    // measure.
     {
         const std::string tpath = tmp("-tall.json");
         Settings ts(tpath);
         ts.load();
         ts.set_remember_window(true);
-        ts.set_window(120, 90, 1280, 720, true);  // taller than the table needs
+        ts.set_window(120, 90, 1280, 1000, true);  // taller than the table's air wants
         Ui tall(player, ts, title);
         SDL_Rect live = tall.window_geometry();
         check("a window tall enough for the whole table opens",
-              live.w == 1280 && live.h == 720);
+              live.w == 1280 && live.h == 1000);
 
         push_key(SDLK_F1);
         tall.run(0.2);

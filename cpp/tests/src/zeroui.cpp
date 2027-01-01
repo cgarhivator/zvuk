@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SPDX-FileCopyrightText: 2026 Ivan Arsic
-// Headless UI test for the '0' / numpad-0 reset: drive the real SDL event
-// path, check the resulting speed/pitch, and dump a frame whose bottom panel
-// shows the reset values.
+// Headless UI test for the '0' / numpad-0 speed reset and the Ctrl+0 reset of both:
+// drive the real SDL event path, check the resulting speed/pitch, and dump a frame
+// whose bottom panel shows the reset values.
 #include "decoder.h"
 #include "player.h"
 #include "settings.h"
@@ -61,22 +61,27 @@ int main(int argc, char** argv) {
     check("numpad speed", player.speed(), 1.24);
     check("numpad pitch", player.pitch(), 3.00);
 
-    // Numpad 0 resets both.
-    stage(ui, KMOD_NONE, {SDLK_KP_0}, 0.4, "zero_panel.bmp");
+    // Plain numpad 0 brings the speed back to 1.00x and leaves the pitch alone.
+    stage(ui, KMOD_NONE, {SDLK_KP_0}, 0.4, {});
     check("num-0 speed", player.speed(), 1.00);
-    check("num-0 pitch", player.pitch(), 0.00);
+    check("num-0 keeps the pitch", player.pitch(), 3.00);
 
     // The ladder continues from 1.00x after the reset.
     stage(ui, KMOD_NONE, {SDLK_KP_MINUS, SDLK_KP_MINUS}, 0.3, {});
     check("ladder after reset", player.speed(), 0.94);
 
-    // Main-row 0 resets again, including a fine-pitch (10 cent) offset.
+    // A fine-pitch (10 cent) offset survives the main-row 0 too.
     stage(ui, static_cast<SDL_Keymod>(KMOD_LCTRL | KMOD_LSHIFT),
           {SDLK_KP_PLUS, SDLK_KP_PLUS}, 0.3, {});
-    check("fine pitch", player.pitch(), 0.20);
+    check("fine pitch", player.pitch(), 3.20);
     stage(ui, KMOD_NONE, {SDLK_0}, 0.3, {});
     check("main-row 0 speed", player.speed(), 1.00);
-    check("main-row 0 pitch", player.pitch(), 0.00);
+    check("main-row 0 keeps the pitch", player.pitch(), 3.20);
+
+    // Ctrl+0 is the one that clears both, and that is the panel it dumps.
+    stage(ui, KMOD_LCTRL, {SDLK_0}, 0.3, "zero_panel.bmp");
+    check("ctrl+0 speed", player.speed(), 1.00);
+    check("ctrl+0 pitch", player.pitch(), 0.00);
 
     // Unmapped digits must not touch anything.
     stage(ui, KMOD_NONE, {SDLK_1, SDLK_2, SDLK_9}, 0.3, {});

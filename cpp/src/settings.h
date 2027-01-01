@@ -30,9 +30,10 @@
 //     entries keep only what the last manual speed of a file was.
 //   * skip_step_sec is how many whole seconds the left/right arrows move the
 //     playhead.
-//   * metro_bpm / metro_beats are what the tools panel's metronome last ran at.
-//     Only the tempo and the meter are kept: whether it is running at all is a
-//     state of the window, like practice mode, and is never stored.
+//   * metro_bpm / metro_cap_bpm / metro_beats are what the tools panel's metronome
+//     last ran at: its tempo, the tempo its practice ladder stops climbing at, and
+//     its meter.  Only those three are kept: whether the click is running, and
+//     whether it is practising, are states of the window and are never stored.
 //   * remember_window decides whether the window position and size are kept
 //     across runs; window holds what was last kept.
 class Settings {
@@ -64,7 +65,7 @@ public:
     // capped at a minute: past that the arrows are a jump around a long file
     // rather than a way of walking through one.
     //
-    // The metronome's two numbers are the exception: their bounds belong to the
+    // The metronome's numbers are the exception: their bounds belong to the
     // metronome rather than to the store, so they come from src/metronome.h and
     // are not repeated here.  The metronome, this store and the tools panel all
     // clamp to the same pair of numbers.
@@ -143,12 +144,17 @@ public:
     int skip_step_sec() const;
     void set_skip_step_sec(int seconds);   // records then writes
 
-    // The metronome's tempo and meter, as the tools panel left them.  Their bounds
-    // belong to the metronome rather than to this store, so they are the
-    // kMinMetroBpm / kMaxMetroBpm and kMinMetroBeats / kMaxMetroBeats of
-    // src/metronome.h; the setter clamps to them before recording.
+    // The metronome's tempo, practice ceiling and meter, as the tools panel left
+    // them.  Their bounds belong to the metronome rather than to this store, so they
+    // are the kMinMetroBpm / kMaxMetroBpm and kMinMetroBeats / kMaxMetroBeats of
+    // src/metronome.h; the setters clamp to them before recording.
     int metro_bpm() const;
     void set_metro_bpm(int bpm);   // records then writes
+    // The tempo the metronome's practice ladder stops climbing at.  Its default is
+    // the metronome's own fastest tempo, so a file written before this row existed
+    // practises exactly as it did then.
+    int metro_cap_bpm() const;
+    void set_metro_cap_bpm(int bpm);   // records then writes
     int metro_beats() const;
     void set_metro_beats(int beats);   // records then writes
 
@@ -169,6 +175,7 @@ private:
     int practice_max_pct_ = kDefaultPracticeMaxPct;
     int skip_step_sec_ = kDefaultSkipStepSec;
     int metro_bpm_ = kDefaultMetroBpm;
+    int metro_cap_bpm_ = kDefaultMetroCapBpm;
     int metro_beats_ = kDefaultMetroBeats;
     std::map<std::string, Entry> files_;
     mutable std::mutex mtx_;

@@ -325,6 +325,7 @@ bool Settings::load() {
     practice_max_pct_ = kDefaultPracticeMaxPct;
     skip_step_sec_ = kDefaultSkipStepSec;
     metro_bpm_ = kDefaultMetroBpm;
+    metro_cap_bpm_ = kDefaultMetroCapBpm;
     metro_beats_ = kDefaultMetroBeats;
     if (path_.empty())
         return false;
@@ -389,6 +390,8 @@ bool Settings::load() {
     // that claims 300 BPM arrives as 250 rather than as something no click can do.
     metro_bpm_ = read_number(root, "metro_bpm", kMinMetroBpm, kMaxMetroBpm,
                              kDefaultMetroBpm);
+    metro_cap_bpm_ = read_number(root, "metro_cap_bpm", kMinMetroBpm, kMaxMetroBpm,
+                                 kDefaultMetroCapBpm);
     metro_beats_ = read_number(root, "metro_beats", kMinMetroBeats,
                                kMaxMetroBeats, kDefaultMetroBeats);
 
@@ -436,6 +439,7 @@ bool Settings::save() {
     out += "  \"practice_max_pct\": " + std::to_string(practice_max_pct_) + ",\n";
     out += "  \"skip_step_sec\": " + std::to_string(skip_step_sec_) + ",\n";
     out += "  \"metro_bpm\": " + std::to_string(metro_bpm_) + ",\n";
+    out += "  \"metro_cap_bpm\": " + std::to_string(metro_cap_bpm_) + ",\n";
     out += "  \"metro_beats\": " + std::to_string(metro_beats_) + ",\n";
     // Same idea as last_dir: no geometry at all is left out rather than written
     // as a meaningless 0x0 box.
@@ -725,6 +729,24 @@ void Settings::set_metro_bpm(int bpm) {
         if (bpm == metro_bpm_)
             return;   // nothing changed: no rewrite
         metro_bpm_ = bpm;
+    }
+    save();
+}
+
+int Settings::metro_cap_bpm() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return metro_cap_bpm_;
+}
+
+// Clamped to the same 30..250 as the tempo itself: the cap is a tempo the click could
+// run at, even though it is only where a practice ladder is asked to stop.
+void Settings::set_metro_cap_bpm(int bpm) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        bpm = std::max(kMinMetroBpm, std::min(kMaxMetroBpm, bpm));
+        if (bpm == metro_cap_bpm_)
+            return;   // nothing changed: no rewrite
+        metro_cap_bpm_ = bpm;
     }
     save();
 }

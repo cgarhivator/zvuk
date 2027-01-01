@@ -24,9 +24,10 @@
     </p>
     <p>
       Tab swaps the waveform for a tools panel holding a metronome: a tempo from
-      30 to 250 BPM, a bar length, and a Tap tempo button, with the click made by
-      the app itself so it runs with no file open.  A click and a song are never
-      audible at the same time.
+      30 to 250 BPM, a practice cap telling how high a practising tempo may climb,
+      a bar length, and a Tap tempo button, with the click made by the app itself
+      so it runs with no file open.  A click and a song are never audible at the
+      same time.
     </p>
   </description>
   <categories>

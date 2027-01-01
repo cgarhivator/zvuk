@@ -28,7 +28,7 @@ and nothing along the bottom repeats them.
 window title is `Zvuk - <file>`, and `CMakeLists.txt` reads that same constant to
 name the executable (lower-cased, so `zvuk`). Change it, re-run cmake, and both
 follow.  The same header holds `kAppVersion` and `kAppAuthor`: the window prints
-them as two small lines — `Zvuk v0.9` over `Ivan Arsic` — at the right end of the
+them as two small lines — `Zvuk v1.0` over `Ivan Arsic` — at the right end of the
 panel along the bottom, level with the first two of the readouts that begin at its
 left end, so a screenshot carries both the build and the attribution.  Bump the
 version in the commit you tag: `appimage.sh` reads `kAppVersion` too and says so when
@@ -257,9 +257,10 @@ sh cpp/build.sh              # from anywhere: paths are derived from build.sh's 
 `--install`, `--tests`, `--clean`. Nothing in the repository names a machine's
 absolute path: the prefix to build against is resolved by `cpp/deps.sh` from
 `WF_DEPS_PREFIX` in the environment, else `cpp/deps.txt` (written by
-`--prefix`, not committed), else the prefix an existing `cpp/build` cache was
-configured with. So the folder can be renamed, moved to another machine, or built
-from any working directory.
+`--prefix`, not committed, and allowed to hold a path relative to `cpp/`), else
+a `cpp/deps` prefix sitting in the repository, else the prefix an existing
+`cpp/build` cache was configured with. So the folder can be renamed, moved to
+another machine, or built from any working directory.
 
 Without root access, download the `.deb`s and extract them into a prefix, then
 record that prefix once:
@@ -267,6 +268,13 @@ record that prefix once:
 ```bash
 sh cpp/build.sh --prefix /path/to/prefix      # remembered in cpp/deps.txt
 ```
+
+Keeping the prefix in the repository is the simpler arrangement, and it is what
+this folder builds against here: extract the `.deb`s into `cpp/deps` (that is,
+`cpp/deps/usr/include`, `cpp/deps/usr/lib`, ...) and nothing has to be recorded
+or passed at all — `cpp/deps.sh` finds it. A prefix living in somebody's home
+directory, on the other hand, makes every compile and link line in a failure
+name a path nobody else can read, and the folder stops being self-contained.
 
 The same thing by hand, if you prefer plain cmake (`-S` names the source
 directory, so it works from anywhere):
@@ -369,14 +377,14 @@ whole thing with
 self-mounting executable:
 
 ```bash
-git tag -a v0.9 -m "Zvuk 0.9"        # tag the commit you intend to ship
-sh cpp/appimage.sh                   # cpp/dist/zvuk-v0.9-x86_64.AppImage
-VERSION=1.0 sh cpp/appimage.sh       # or name it whatever you want
-./cpp/dist/zvuk-v0.9-x86_64.AppImage song.mp3
+git tag -a v1.0 -m "Zvuk 1.0"        # tag the commit you intend to ship
+sh cpp/appimage.sh                   # cpp/dist/zvuk-v1.0-x86_64.AppImage
+VERSION=1.1 sh cpp/appimage.sh       # or name it whatever you want
+./cpp/dist/zvuk-v1.0-x86_64.AppImage song.mp3
 ```
 
 The middle part of that name is the version, taken from `git describe --always
---dirty`: an **annotated** tag on the commit you are building (`v0.9`), otherwise
+--dirty`: an **annotated** tag on the commit you are building (`v1.0`), otherwise
 the short commit hash (`zvuk-1a67f45`), with `-dirty` appended while the tree has
 uncommitted changes. A plain `git tag v0.1` is invisible to `git describe`, which
 is why tagging releases with `git tag -a` is worth the two extra characters. The
@@ -387,7 +395,7 @@ AppImageLauncher and AppImageUpdate tell a new release apart from a second copy 
 the same one.  The script also compares that name with `kAppVersion` in
 `src/appinfo.h` - what the window itself prints - and says so out loud when they
 disagree, which is what happens while the commit being built is untagged: the file
-is `zvuk-1a67f45`, the window says `Zvuk v0.9`. `appimage.sh` never deletes earlier
+is `zvuk-1a67f45`, the window says `Zvuk v1.0`. `appimage.sh` never deletes earlier
 builds, so a superseded `.AppImage` in `cpp/dist` is yours to remove.
 
 The layout inside the image is `usr/bin/zvuk` + `usr/lib/*.so` +
@@ -430,8 +438,8 @@ The same sources build a Windows binary, cross-compiled from Linux with
 [mingw-w64](https://mingw-w64.org/):
 
 ```bash
-sh cpp/winbuild.sh                   # cpp/dist/zvuk-v0.9-win64.zip
-VERSION=1.0 sh cpp/winbuild.sh       # or name it whatever you want
+sh cpp/winbuild.sh                   # cpp/dist/zvuk-v1.0-win64.zip
+VERSION=1.1 sh cpp/winbuild.sh       # or name it whatever you want
 ```
 
 `cpp/winbuild.sh` configures the same `CMakeLists.txt` with
@@ -448,7 +456,7 @@ that version's zip and leaves the others in `cpp/dist` alone.
 
 The zip holds one folder:
 
-    zvuk-v0.9-win64/
+    zvuk-v1.0-win64/
         zvuk.exe               the app, with the C++ runtime inside it
         SDL2.dll               SDL2 2.32.10, from SDL's own mingw build
         SDL2_ttf.dll           SDL2_ttf 2.24.0, with freetype and harfbuzz inside it
@@ -520,8 +528,12 @@ pixels `make_icons.sh` wrote.
 
 ## Controls
 
-Press **F1** in the app for the in-window list.  The table is the exact behaviour,
-including the details that used to differ between builds.
+Press **F1** in the app for the in-window list.  That list is the exact behaviour,
+including the details that used to differ between builds, as one scrolling column in
+three groups - the window's own keys (`F1`, `Tab`, `S / Esc`, `L`) with no heading over
+them, then **PLAYBACK**, **SPEED AND PITCH** and **OTHER**.  The table here is the same
+behaviour in the order this document tells it, with the two mouse actions the window
+leaves out - seeking with a left click, and quitting with the **X** - written down too.
 
 | Key / mouse | Action |
 |---|---|
@@ -530,27 +542,26 @@ including the details that used to differ between builds.
 | `Left` / `Right` arrow | Skip back / forward by whole seconds — 1 s by default, `1`–`60` in the settings panel (**Skip step (sec)**) |
 | `L` | Load a different file (the same dialog as the **Load** button) |
 | `R` | Reset to the loop-in point if one is set, otherwise to the start |
-| `0` / `Num 0` | Reset speed to 1.00× and pitch to 0 semitones |
+| `0` / `Num 0` | Reset speed to 1.00× — with `Ctrl` held, the pitch goes back to 0 semitones too |
 | `Mouse wheel` | Zoom in / out around the cursor |
 | `Middle drag` | Pan the timeline |
-| `+` / `-` | Speed ± one step from 1.00× — 3 percentage points by default, `1`–`10` in the settings panel (clamped to 0.25×–4.00×) |
-| `Ctrl` + `+` / `-` | Pitch ±1 semitone (clamped to ±24) |
-| `Ctrl` + `Shift` + `+` / `-` | Fine pitch, ±10 cents |
-| `Up` / `Down` arrow | The same three steps on the arrow keys: `Up` is `+` and `Down` is `-`, so this pair is speed ± one step, and neither arrow moves the playhead |
-| `Ctrl` + `Up` / `Down` | Pitch ±1 semitone (clamped to ±24) |
-| `Ctrl` + `Shift` + `Up` / `Down` | Fine pitch, ±10 cents |
+| `+` / `-` | Speed ± one step from 1.00× — 3 percentage points by default, `1`–`10` in the settings panel (clamped to 0.25×–4.00×).  With the tools band open these keys belong to the click instead: the tempo ±1 BPM |
+| `Ctrl` + `+` / `-` | Pitch ±1 semitone (clamped to ±24); in the tools band, the tempo ±5 BPM |
+| `Ctrl` + `Shift` + `+` / `-` | Fine pitch, ±10 cents; in the tools band, the tempo ±10 BPM |
+| `Up` / `Down` arrow | The same three steps on the arrow keys: `Up` is `+` and `Down` is `-`, so this pair is speed ± one step (or tempo ±1 BPM in the tools band), and neither arrow moves the playhead |
+| `Ctrl` + `Up` / `Down` | Pitch ±1 semitone (clamped to ±24); in the tools band, the tempo ±5 BPM |
+| `Ctrl` + `Shift` + `Up` / `Down` | Fine pitch, ±10 cents; in the tools band, the tempo ±10 BPM |
 | `I` / `O` | Loop-in / loop-out at the playhead (plain `O`, not `Ctrl` + `O`) |
 | `K` / `Backspace` | Clear loop points |
 | `P` | Practice mode on / off (the same as the **Practice** button) — a song ramps by percent a repetition, the click by BPM a bar |
 | `B` | **Get song BPM** (the same as that button, which is only live with the tools band open): measure the loaded song's pulse and set the metronome's tempo to it — see **Tools: the metronome** |
 | `F1` | Toggle the help overlay (moved here from `H`) |
 | `S` | Toggle the settings panel (per-file speed/pitch saving, remembered window) |
-| `W` | Remember window position and size, on / off (the same as the panel's **Remember window** row) |
 | `PageUp` / `PageDown` | Window scale ×1.10 / ÷1.10 |
 | `Tab` | Swap the waveform band for the **tools** band (the metronome), and back again — a playing song is paused on the way in, the click stops on the way back |
 | click a settings or tools number, then digits | Type a new value: `Enter` saves it, `Tab` saves it and stops there, `Backspace` deletes a digit |
 | click a settings or tools row's `-` / `+` box | Move that row by one, clamped to its range |
-| drag a tools bar | Set the tempo or the beats it measures, from wherever the press lands |
+| drag a tools bar | Set the tempo, the BPM a practice ramp stops climbing at, or the beats in a bar, from wherever the press lands |
 | `Esc` | Cancel a number being typed, else close the settings panel; it no longer quits |
 | the **X** in the window's top-right corner | Quit (the same as the window manager's close button) |
 
@@ -573,10 +584,14 @@ in use: change **Speed step %** to 5 and the reachable values become 1.00, 1.05,
 1.10 … (1.11 is never one of them), which is also what a **practice** ramp of the
 same size walks through.
 
-**Speed / pitch reset** — `0` (main row) or numpad `0` puts the speed back to
-1.00× and the pitch back to 0 semitones from wherever the two ladders currently
-are, and the `+` / `-` ladders then continue from 1.00×. The implementation is
-`Player::reset_speed_pitch()`.
+**Speed / pitch reset** — `0` (main row) or numpad `0` puts the speed back to 1.00×
+from wherever the speed ladder currently is, and the `+` / `-` ladder then continues
+from 1.00×; the pitch keeps whatever it was taken to, a fine tuning in cents included.
+`Ctrl` + `0` is the one that clears the pitch as well, back to 0 semitones.  A reset
+drops the file's stored value for what it resets — the speed for `0`, the stored pitch
+too for `Ctrl` + `0` — and only where the matching save toggle is on.  The
+implementation is `Player::reset_speed()` and `Player::reset_pitch()`, with
+`Player::reset_speed_pitch()` being both halves at once.
 
 **Reset semantics** — where `R` and a replay after the end land:
 
@@ -630,30 +645,38 @@ ladder from that speed; `r` and clicking the waveform leave the ladder where it 
 **Practice** button puts the metronome on a ladder of its own, using the same
 **Practice step** row read a different way: not a percent per repetition but **that
 many BPM per bar**.  The tempo `START` runs at is the first bar, every bar that
-finishes adds the step, and the click holds there once it reaches 250 BPM — this
-metronome's own fastest tempo, which is why the ramp does not stop at **Practice max
-%**: that row caps a song's speed, and a percentage of it means nothing to a tempo.
-With practice off the click simply holds the tempo it was given.  The line under
-**START** says which bar is playing (`Practice bar 3 at 126 BPM, Space stops`), and
-where a file is open the bottom-left `PRACTICE: rep 3` counts whichever ladder is
-actually running — the click's bar while the click runs, the song's repetition
-otherwise.
+finishes adds the step, and the click holds there once it reaches the **BPM practice cap** row
+of the tools panel (250 BPM by default, which is also this metronome's fastest tempo) —
+which is why the ramp does not stop at **Practice max %**: that row caps a song's
+speed, and a percentage of it means nothing to a tempo.  A tempo above the ceiling is
+not dragged down by it — 200 BPM with a cap of 120 plays at 200, and the cap only says
+where a climb stops.  With practice off the click simply holds the tempo it was given.
+The line under **START** says which bar is playing (`Practice bar 3 at 126 BPM, Space
+stops`), and where a file is open the bottom-left `PRACTICE: rep 3` counts whichever
+ladder is actually running — the click's bar while the click runs, the song's
+repetition otherwise.
 
 The click's ramp lives in `Metronome` (`set_practice()`, `set_practice_ramp()`,
-`base_bpm()`, `practice_rep()`) and is a property of the run rather than of the
-settings: `STOP` puts
-back the tempo the run started at, and a climb never rewrites the saved `metro_bpm`,
-so the next `START` begins again from the tempo you set.  Naming a tempo while a
-practising click runs — typing it, dragging its bar, or `Tap tempo` — restarts the
-ladder from there.  Editing **Practice step** mid-run re-anchors the ladder on the
-tempo it has already reached, so it never drops the click back down, and as with a
-song the bar playing now is left alone: the new step takes over from the next bar.
+`set_practice_cap()`, `base_bpm()`, `practice_rep()`) and is a property of the run rather
+than of the settings: `STOP` puts back the tempo the run started at, and a climb never
+rewrites the saved `metro_bpm`, so the next `START` begins again from the tempo you set.
+Naming a tempo while a practising click runs — typing it, dragging its bar, pressing
+`+` / `-` there, or `Tap tempo` — restarts the ladder from there.  Editing **Practice
+step** mid-run re-anchors the ladder on the tempo it has already reached, so it never
+drops the click back down, and as with a song the bar playing now is left alone: the new
+step takes over from the next bar.  Changing **BPM practice cap** mid-run is not a re-anchor: the
+bar playing now finishes at the tempo it started at, and the new ceiling is what the next
+bar is measured against.
 
 ## Tools: the metronome
 
 `Tab` replaces the waveform with the **tools** band: a panel a third of the window
 wide, and never narrower than the tempo's row needs to show all of itself at once,
-centred in the space the waveform had.  Nothing else moves — the bottom panel,
+centred in the space the waveform had.  Every number in it is drawn on the panel's own
+middle line - the tempo, the practice ceiling and the meter stand in one column, one
+above the other, whatever they currently read - with `half` and `double` hung on either
+side of the tempo's digits rather than pushing them along, and `[-]`/`[+]` against the
+panel's right edge.  Nothing else moves — the bottom panel,
 the window size the settings remember and the readouts are where they were — and `Tab`
 again puts the waveform back.  The settings panel and the help overlay sit *on top of*
 whichever band is showing rather than being a third thing to switch between: `S` and
@@ -664,13 +687,14 @@ showing stays showing.
 
 | control | range | what it does |
 |---|---|---|
-| **BPM** bar and box | 30–250 | the tempo.  Drag the bar or type in the box, either one sets the other |
+| **BPM** bar and box | 30–250 | the tempo.  Drag the bar or type in the box, either one sets the other.  With the band open, `+` / `-` / `Up` / `Down` move it too — ±1 BPM, or ±5 with `Ctrl` and ±10 with `Ctrl` + `Shift`, which are then not speed and pitch keys |
+| **BPM practice cap** bar and box | 30–250 | the BPM a practising click climbs up to, one row under the tempo.  It is drawn dim while **Practice** is off, and editing it works while the click runs: the bar playing now finishes at its own tempo and the new ceiling counts from the next bar |
 | **half** / **double** | 30–250 | the tempo an octave down or up, beside its own number: which of two readings a whole octave apart the click runs at is settled here (see **One beat and its subdivision are not distinguishable from onsets**, below) |
 | **Tap tempo** | — | sets the tempo from the rate of the clicks instead.  It sits to the left of **START**, because its taps feed the number **START** runs at |
 | **Beats in a bar** bar and box | 1–13 | the meter.  The first beat of every bar is accented |
 | the beat panels | — | the meter drawn a second time, one panel per beat, the panel of the click that has just sounded being the lit one |
 | **START** / **STOP** | — | runs the click, and stops it |
-| **Get song BPM** | 30–250 | measures the pulse of the loaded song (or of its loop) and sets the tempo to it; it names a tempo, it never starts the click |
+| **Get song BPM** | 30–250 | measures the pulse of the loaded song (or of its loop) and sets the tempo to it, and sets **BPM practice cap** to that reading too whether or not **Practice** is on, so the ladder stops at the song's own tempo and is holding it the moment practice is switched on; it names a tempo, it never starts the click |
 | `B` | 30–250 | the same key as that button |
 | `Space` | — | the same key as that button: it runs the click, and stops it again.  Over the waveform it is still play / pause |
 | `P` / the **Practice** button | 1–5 | practises the click: every bar that finishes adds that many BPM to the tempo (see **Practice mode** above) |
@@ -680,19 +704,38 @@ step: the knob, the filled part of the bar and the digits in the box are each re
 the stored value every frame.  A bar is set by a press anywhere on it — it takes the
 value that position stands for, at either end included — and dragging while the button
 is held follows the cursor; a press that lands between the bars is not a drag.  What is
-typed into a box is clamped to the bar's range exactly as a settings row is, and both
-values are saved: the tempo as `metro_bpm`, the meter as `metro_beats`.  Neither has a
-row in the settings panel; the tools band is what sets them.  Neither number prints the
-bounds it covers either: a bar and its `[-]`/`[+]` go quiet at an end of a range, and a
-quiet **half** or **double** answers nothing, which is what says where an end is.
+typed into a box is clamped to the bar's range exactly as a settings row is, and all
+three values are saved: the tempo as `metro_bpm`, the practice ceiling as
+`metro_cap_bpm`, the meter as `metro_beats`.  None has a row in the settings panel; the
+tools band is what sets them.  None prints the bounds it covers either: a bar and its
+`[-]`/`[+]` go quiet at an end of a range, and a quiet **half** or **double** answers
+nothing, which is what says where an end is.
 
-Under the two bars the meter appears again as the bar it is counted in: one panel per beat,
+How quiet a row that this run does not use looks is one number: `kRowDimPercent` at the
+top of `src/ui.cpp`.  It is the percent of the panel's own face (`kPanelFace`, the colour
+every panel is filled with) mixed into each of the row's live colours — label, digits,
+both steppers, the filled part of the bar and its knob all go through it, so the whole
+row fades as one and stays recognisably the row beside it.  The only row drawn quiet this
+way is **BPM practice cap** while **Practice** is off.  `0` leaves it as lit as the rows above and
+below it, `100` buries it in the panel; `77` is what it ships with.
+
+Under these bars the meter appears again as the bar it is counted in: one panel per beat,
 in beat order, the panels filling the panel's width edge to edge.  The panel whose click
 just sounded is the bright one, so the light walks along the row at the tempo and returns
 to the first panel at every downbeat; the first panel is green because its click sounds
 different from the rest, the others are grey, and none is lit while the click is stopped.
 It is the meter's only row: the bar and box above it are what set the meter, and a
 click on a panel does nothing.
+
+At the foot of the panel sit two lines: the tempo a reading found said back, and under
+it the line that says what to do next ("Type, drag a bar, or press +/-, then START or
+Space", or which practice bar is playing while one is).  The panel is only as wide as
+the tempo's row needs, which is not always as wide as a whole sentence is long, so a
+sentence that would be cut off in the middle of a word at the border is told the short
+way instead - the same line with the key names the row of buttons above it already shows
+left out ("Type, drag a bar, or press +/-, then START", "Space or STOP stops it").  Both
+lines are centred in the panel, and where a window is too short for both it is the
+reading that goes un-drawn rather than the buttons being covered by it.
 
 **It runs with no file loaded.**  A click is synthesised, not played from the file, so
 the metronome has its own output stream — `src/metronome.{h,cpp}`, 44.1 kHz stereo, its
@@ -779,7 +822,8 @@ which opens no device at all) and pumps `render()` by hand.
 Press `S` (or the **Settings** button in the bottom-right panel) for a small panel:
 three toggles — **Save speed**, **Save pitch**, **Remember window** — four numbers,
 each with a `[-]` `[+]` pair beside it — and a **Reset all saved speeds and
-pitches** button.  `W` flips the window toggle without opening the panel.
+pitches** button.  The window toggle has no key of its own: **Remember window** in this
+panel is the only way to reach it.
 
 | row | range | default | what it decides |
 |---|---|---|---|
@@ -815,6 +859,7 @@ on — the one playing now is left alone.
     "practice_max_pct": 100,
     "skip_step_sec": 1,
     "metro_bpm": 100,
+    "metro_cap_bpm": 250,
     "metro_beats": 4,
     "last_dir": "/home/you/music",
     "remember_window": true,
@@ -827,13 +872,14 @@ on — the one playing now is left alone.
 
   `last_dir` and `window` are left out entirely when there is nothing to remember,
   which is also how a store written before those settings existed reads: an absent
-  key is a default, not a broken file.  The six numbers are the exception: they
+  key is a default, not a broken file.  The seven numbers are the exception: they
   are always written, a store written before one of them existed reads that one as
   its default, and a value out of range reads back clamped, so a hand-edited file
   cannot put the player somewhere the keys could not take it.  The panel's four
-  rows are four of them; the last two are the metronome's tempo and meter, which
-  have no row in that panel at all — the tools panel is what sets them and saves
-  them, and their bounds are the metronome's own (30–250 BPM, 1–13 beats).  Only
+  rows are four of them; the last three are the metronome's tempo, its practice
+  ceiling and its meter, which have no row in that panel at all — the tools panel is
+  what sets them and saves them, and their bounds are the metronome's own (30–250 BPM
+  for both tempo numbers, 1–13 beats).  Only
   the numbers are stored: whether the click is running at the moment you quit is a
   state of the window, like practice mode, and the next run opens with it stopped.
 
@@ -875,13 +921,18 @@ says rather than a fixed 16:9, and neither half goes under the **600x560** floor
 ```
 
 600 wide is what the waveform plus the bottom panel needs; 560 tall is what the
-tools band needs.  Its rows ask for 465 px at their easy spacing, and a 560 px
-window leaves 416 px for the band above the 132 px bottom panel, so 49 px has to
+tools band needs.  Its rows ask for 532 px at their easy spacing, and a 560 px
+window leaves 416 px for the band above the 132 px bottom panel, so 116 px has to
 come off somewhere.  It comes off the band's gaps, in stages and a little at a time:
-the gaps between its blocks, then the gap above START, then the gap under each bar,
-then the gap under the group name, then the band's own margins.  The rows keep their
-order at the tighter spacing, and the four beat panels - the last thing allowed to
-give way - keep their 114 x 84 px boxes, so their numbers are drawn at the smallest
+first the four gaps it keeps between blocks - under the group name and under each of
+the three bars - from 22 px down to 8, then the gap above START from 34 px to 14,
+then the gap under each bar from 12 px to 6, then the gap under the group name, then
+the band's own margins at the top and the foot.  The rows keep their order at the
+tighter spacing, and the line that reads the tempo back is still drawn above the
+footer at every height in between - which is what `tests/src/toolstest.cpp` holds the
+band to, part by part, at the opening size, at the 560 px floor and on the way back up.
+The four beat panels - the last thing allowed to give way - keep their 113-114 x 84 px
+boxes, so their numbers are drawn at the smallest
 window exactly as they are at the largest.  A display that cannot be measured at all
 falls back to 1280x720 (that is what the headless test driver gets, on purpose —
 `SDL_GetCurrentVideoDriver()` says `dummy`, and sizing a real window from its
@@ -906,25 +957,42 @@ column, and the description or hint beside it.  Nothing is stretched to fit - a
 window too small for a line clips the tail of that line instead of squeezing it, and
 the gap between a key and its description gives way before any text loses pixels.
 
-* The help table is **one column that scrolls**: its 24 shortcuts, one under the
-  other, in a box as wide as its widest key and description need (1043 px) and no
-  wider than the window.  The air between the rows is what the table grows with: it
-  spreads to fill the window up to 7 px, so a 1080 px tall window draws the 24 rows at
-  28 px of row pitch and a 720 px one at 26 px, all 24 rows in both.  A window too
-  short for that tightens the air toward its 4 px floor - an 800x600 window draws 20
-  rows at 25 px of pitch - and only the rows that still do not fit at that floor go to
-  the scrollbar.  The shortest window, 560 px tall, shows 18 rows and scrolls through
-  the other 6.  The box is never taller than the window, so a table that cannot be
-  made to fit ends where the box ends rather than hanging off the screen.
+* The help table is **one column that scrolls**: 24 lines in the order the menu shows
+  them - four shortcuts with no heading over them, then `--- PLAYBACK ---`,
+  `--- SPEED AND PITCH ---` and `--- OTHER ---`, each heading a line of its own in the
+  title's bold white, centered across the box.  The box is as wide as its widest key
+  and its widest description need - 1054 px: 24 px of padding, 264 px of keys, a 20 px
+  gap, 726 px of description, 20 px of padding - and no wider than the window.
+* The air between those lines belongs to the table, not to the window: `kHelpRowAir`,
+  `kHelpSectionAir` and `kHelpGroupAir` at the top of `src/ui.h` keep 7 px above every
+  line on top of a 21 px line, 55 px above a section heading and 20 px more at a break
+  between two subsections.  Lines therefore sit 28 px apart, a heading leaves 83 px
+  above itself and 28 px below, a subsection break 48 px, and the whole table wants
+  965 px of height at every window size.  Those three numbers are the knobs -
+  `kHelpSectionAir` is the one that decides how the sections read, and 11 px rather
+  than 55 brings the table down to 833 px at heading gaps barely wider than the gaps
+  between lines - but all three are the same at 1280x720 and at 560 px, and no window
+  buys lines by tightening them.  No window the player opens by default is that tall -
+  720 px is the size the headless test driver falls back to, and a 1920x1080 display
+  gives 560 px - so the table is normally shown in parts and the scrollbar shows the
+  rest: a 1280x720 window draws 15 lines and scrolls through 9, a 932x560 one draws 11
+  lines and scrolls through 13, a 1440x900 window draws 20, and only a window grown
+  past 985 px shows all 24 at once.  The box is never taller than the window, so a
+  table that cannot be made to fit ends where the box ends rather than hanging off the
+  screen.
 * That scrollbar only exists when there is something to scroll: a 12 px trough at the
   right edge of the box, with a thumb as tall as the share of the table the window
-  shows (348 px of a 465 px trough in the 700x560 window).  The wheel moves the table
+  shows (213 px of a 465 px trough in the 932x560 window).  The wheel moves the table
   a row at a time while the overlay is open, never past its first or last row; a press
   on the thumb grabs it and dragging follows the mouse, keeping the point the press
   landed on under the cursor; a press in the trough above or below the thumb pages a
-  screenful.  A click anywhere else in the window closes the table, and so do `Esc`
-  and `F1`.  A window that shows every row draws no bar at all, and the wheel has
-  nothing to scroll there.
+  screenful - what the window shows - and stops at the end of the table when that
+  screenful would run past it.  A window that scrolls pays for its bar out of the box:
+  the box grows by the 20 px the trough and its margin need, so the descriptions keep
+  the width the text measured (1054 px becomes 1074 px), and only a window with no room
+  to spare clamps the box to its own margin instead.  A click anywhere else in the
+  window closes the table, and so do `Esc` and `F1`.  A window that shows every line
+  draws no bar at all, and the wheel has nothing to scroll there.
 * The settings panel's rows are `label  ON/OFF  hint` for a toggle and
   `label  4  [-] [+]  hint` for a number, the panel as wide as the widest of the
   columns, so a hint such as "auto-save speed" is drawn at the width its own text
@@ -934,8 +1002,8 @@ Neither panel is ever wider than the window it is drawn in.  A help table that d
 not fit gives up its gap first - the 20 px between a key and its description tightens
 to 8 - and only then the tails of the longest descriptions.  Keys are never cut: the
 key column is as wide as the widest key at every window size, so at the 600x560
-minimum 17 descriptions lose their tails and no key does, and at 1440x560 the table
-has room for all but one.  The settings panel keeps its labels and their
+minimum 17 descriptions lose their tails and no key does, while a 1440x560 window has
+room for every one of them.  The settings panel keeps its labels and their
 values whole and lets the hint column take the loss, which is what
 `settings_columns_for()` reports as `hint_room`.  The `[-]` `[+]` boxes are 33 px
 each and never give way: they belong to the value column, not to the hint.
@@ -944,7 +1012,7 @@ each and never give way: they belong to the value column, not to the hint.
 `modal_box_for()` in `src/ui.cpp` hold that layout as free functions, which
 `tests/src/helpcheck.cpp` checks over a range of window sizes without a display in
 front of it; `tests/src/settingstest.cpp` drives a real window at 700x560 and at
-1280x720 through the wheel, a thumb drag, a trough click and a click away, and checks
+1280x1000 through the wheel, a thumb drag, a trough click and a click away, and checks
 what each of them does to the table.
 
 ## Fonts
@@ -1014,15 +1082,15 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build/zvuk song.wav \
 | `src/decoder.{h,cpp}` | WAV/MP3 → interleaved float frames plus a channel count; peak-normalised with headroom, more than two channels folded to stereo (dr_wav, minimp3) |
 | `src/stretcher.{h,cpp}` | Bungee Basic streaming wrapper (`Bungee::Stream<Bungee::Basic>`): one planar buffer per channel, a spill buffer for what the engine releases, and a closing pump that feeds silence until the frame count it owes is met |
 | `src/player.{h,cpp}` | feeder thread, output chunk queue, miniaudio device / pump fallback, speed-pitch-loop-seek state, the practice ramp, settings auto-save, the output handover the metronome uses (`pause_output` / `resume_output`) |
-| `src/metronome.{h,cpp}` | the click and its clock: its own miniaudio device opened on `start()` and released on `stop()`, beats counted from rendered frames, one synthesised click per beat with the bar's first one accented, bpm 30–250 and 1–13 beats, `set_bpm()` re-anchoring the next beat mid-run, `last_beat()` naming which beat in the bar the click that just sounded was |
-| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, the speed-step and practice-step/max percentages, the left/right arrow skip step in seconds, `last_dir`, the `remember_window` toggle and stored window geometry, the metronome's `metro_bpm` and `metro_beats`, reset |
+| `src/metronome.{h,cpp}` | the click and its clock: its own miniaudio device opened on `start()` and released on `stop()`, beats counted from rendered frames, one synthesised click per beat with the bar's first one accented, bpm 30–250 and 1–13 beats, `set_bpm()` re-anchoring the next beat mid-run, the practice ladder and the BPM it climbs up to (`set_practice()`, `set_practice_ramp()`, `set_practice_cap()`, `base_bpm()`, `practice_rep()`), `last_beat()` naming which beat in the bar the click that just sounded was |
+| `src/settings.{h,cpp}` | per-file speed/pitch store: JSON read/write, `save_speed` / `save_pitch` toggles, the speed-step and practice-step/max percentages, the left/right arrow skip step in seconds, `last_dir`, the `remember_window` toggle and stored window geometry, the metronome's `metro_bpm`, `metro_cap_bpm` and `metro_beats`, reset |
 | `src/filepicker.{h,cpp}` | the system file dialog: on Linux, finds zenity or kdialog (or `$ZVUK_FILE_PICKER`), builds the command line starting at the folder of the file that was open, reads the answer back, empty for a cancel or for a machine with no picker; on Windows, one `GetOpenFileNameW` call over UTF-16, starting at the same folder and returning the choice as UTF-8 |
 | `src/waveform.{h,cpp}` | per-pixel min/max sample buckets for the visible window |
 | `src/tempo.{h,cpp}` | the beat detector, onsets only: four loudness bands followed over 512-sample hops, a grid searched across 30–250 BPM and corrected against the samples the onsets actually landed on, octave relatives settled by the tempo the click is already at and the nearest one that marks the striking in its own right named beside it, `estimate_bpm` over one span and `estimate_bpm_across_song` over up to eight 30 s pieces |
-| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the waveform band and the tools band `Tab` puts in its place (the metronome's bars, boxes, `[-]`/`[+]`, `half` and `double`, the beat panels, Tap tempo, START and Get song BPM, and the tap-rate averaging), the Load button and the file it hands to the loader, the practice-mode button, the default window size and the remembered geometry, the window icon |
+| `src/ui.{h,cpp}` | SDL2 window, drawing, keyboard/mouse handling, help and settings overlays, the waveform band and the tools band `Tab` puts in its place (the metronome's bars, boxes, `[-]`/`[+]`, `half` and `double`, the beat panels, Tap tempo, START and Get song BPM, the tap-rate averaging, and the `+` / `-` / arrow tempo steps that band takes over from speed and pitch), the Load button and the file it hands to the loader, the practice-mode button, the default window size and the remembered geometry, the window icon |
 | `src/vendor_impl.cpp` | defines the `MINIAUDIO_IMPLEMENTATION` / `MINIMP3_IMPLEMENTATION` / `DR_WAV_IMPLEMENTATION` macros exactly once |
 | `build.sh` | configure + build (and optionally install / test / clean); every path is derived from its own location |
-| `deps.sh` | answers "which dependency prefix should we build against?" (env, `deps.txt`, or an existing cmake cache) |
+| `deps.sh` | answers "which dependency prefix should we build against?" (env, `deps.txt`, a `cpp/deps` prefix in the repository, or an existing cmake cache) |
 | `bundle_libs.sh` | post-build step that copies prefix-provided `.so` files (and what they need) into `build/lib` |
 | `appimage.sh` | packs the install output into one distributable `.AppImage` and smoke-tests it |
 | `make_icons.sh` | regenerates `appimage/icon.png`, `appimage/icons/` and `src/appicon.{h,cpp}` from the icon artwork |

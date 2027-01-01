@@ -397,21 +397,25 @@ Speed and pitch are remembered per file in
 which is C:\\Users\\<your name>\\AppData\\Roaming\\zvuk\\settings.json.  It also
 holds the window size and position, the last folder Load started in, and the
 settings panel (press S): three ON/OFF rows - save speed, save pitch, remember
-window - and four numbers: speed step, practice step, practice maximum and
-"skip step (sec)", the last one being how many whole seconds the left and right
-arrow keys move the playhead, 1 to 60, 1 by default.  Practice step is one row used
-two ways: a percent a repetition for a song, so many BPM a bar for the metronome's
-click.  A number written by hand into
-that file is clamped to the range the [+] and [-] buttons allow.
+window - and four numbers: speed step, practice step, practice maximum and "skip
+step (sec)".  Practice step is one row used two ways: a percent a repetition for a
+song, so many BPM a bar for the metronome's click.  Skip step is how many whole
+seconds the left and right arrow keys move the playhead, 1 to 60, 1 by default.  A
+number written by hand into that file is clamped to the range the [+] and [-]
+buttons allow.
 
 Tools: the metronome
 --------------------
 
 Tab replaces the waveform with a tools panel one third of the window wide: a tempo
-(BPM, 30 to 250), a Tap tempo button, the number of beats in a bar (1 to 13, the
-first beat of each bar is accented), START, and Get song BPM beside it.  Drag a bar
-or type in its box, either one sets the other, and both numbers are kept in the
-settings file above as metro_bpm and metro_beats.
+(BPM, 30 to 250), one row under it saying how high a practising click is allowed to
+climb (BPM practice cap, 30 to 250), the number of beats in a bar (1 to 13, the
+first beat of each bar is accented), a Tap tempo button, START, and Get song BPM
+beside it.  Tempo and beats each also have half and double boxes under them: drag a
+bar or type in its box, either one sets the other, and all three numbers are kept in
+the settings file above as metro_bpm, metro_cap_bpm and metro_beats.  With the panel
+open the + and - keys move the tempo instead of the speed: 1 BPM plain, 5 with Ctrl,
+10 with Ctrl+Shift.
 
 The metronome makes its own click and runs even with no file loaded.  A click and a
 song are never audible together: Tab pauses a playing song on the way into the panel
@@ -424,8 +428,11 @@ Tab, Load, and closing the window stop the click too.
 
 With practice on (P, or the Practice button) the click walks a tempo of its own: the
 tempo START runs at is the first bar, every bar that finishes adds the Practice step
-as so many BPM, and it holds at 250 BPM, this metronome's fastest tempo.  STOP puts
-back the tempo the run started at, so a climb never changes what is saved, and naming
+as so many BPM, and it holds at the BPM practice cap row - or at 250 BPM, this
+metronome's fastest tempo, whichever is lower.  That row is drawn dim while practice
+is off, but it can be edited either way, and a tempo above the cap still plays: the
+cap stops the ladder, not the click.  STOP puts back the tempo the run started at, so
+a climb never changes what is saved, and naming
 a tempo while it walks - typing one, dragging its bar or tapping tempo - restarts the
 ladder from there.  Get song BPM is what sets that starting tempo from a song.
 
@@ -433,10 +440,12 @@ Get song BPM
 ------------
 
 The button to the right of START (B is its key), dim while no file is loaded.  It
-reads a tempo out of the loaded waveform and writes it into the BPM row, saying what
-it found under the panel - "Song suggests 127.9 BPM, was 100" - and leaving the tempo
-where it was when it finds no beat at all ("no beat found").  It only sets the tempo:
-it never starts the click, and never touches the file.
+reads a tempo out of the loaded waveform and writes it into the BPM row and into the
+BPM practice cap row - whether or not practice is on, so the ladder it starts has
+somewhere to stop - saying what it found under the panel - "Song suggests 127.9 BPM,
+was 100" - and leaving the tempo where it was when it finds no beat at all ("no beat
+found").  It only sets those two numbers: it never starts the click, and never touches
+the file.
 
 It reads the loop when both loop points are set, otherwise the song from where it
 starts, for at most a minute.  What it looks for is where
@@ -453,8 +462,12 @@ Keyboard
 Space                      play / pause; with the tools panel open it is the
                            START button instead - it runs and stops the click
 Left / Right arrow         skip back / forward by the "skip step (sec)" setting
-+ / -                      speed up / down (Ctrl for pitch, Ctrl+Shift fine)
-Up / Down arrow            the same three steps, on the arrow keys instead
++ / -                      speed up / down (Ctrl for pitch, Ctrl+Shift fine).
+                           With the tools panel open these keys belong to the
+                           click instead: tempo 1 BPM plain, 5 with Ctrl, 10 with
+                           Ctrl+Shift
+Up / Down arrow            the same three steps, on the arrow keys instead (and the
+                           same tempo steps over the tools panel)
 0                          speed 1.00x, pitch 0
 R                          reset: to the loop-in point if one is set, else to the start
 L                          load another file
@@ -465,11 +478,11 @@ PageUp / PageDown          window size, mouse wheel zooms the timeline
 Tab                        swap the waveform for the tools panel (the metronome),
                            and back again - a playing song pauses on the way in, the
                            click stops on the way back
-B                          with the tools panel open: Get song BPM, the tempo of the
-                           loaded waveform into the BPM row
+B                          with the tools panel open: Get song BPM - the tempo of the
+                           loaded waveform into the BPM row and the BPM practice cap
+                           row
 F1                         help list
-S                          settings panel
-W                          remember the window position and size, on / off
+S                          settings panel (the only way to reach "remember window")
 X button (top-right)       quit, the same as the window's own close button
 Esc                        cancels a half-typed number in a settings or tools box,
                            or closes the settings panel

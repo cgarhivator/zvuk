@@ -10,7 +10,11 @@
 #   1. WF_DEPS_PREFIX in the environment.
 #   2. cpp/deps.txt - one line, written by "sh cpp/build.sh --prefix <path>",
 #      and deliberately not committed because it only describes this machine.
-#   3. the prefix an existing cpp/build or cpp/tests/build-asan cache was
+#      A prefix that lives in the repository is recorded relative to cpp/, so
+#      renaming or moving the checkout keeps it valid.
+#   3. cpp/deps - a prefix dropped into this checkout, used when nothing is
+#      recorded, which is what makes a fresh clone build with no configuration.
+#   4. the prefix an existing cpp/build or cpp/tests/build-asan cache was
 #      configured with.
 #
 # A prefix is the layout "dpkg -x pkg.deb prefix" produces: usr/include plus
@@ -36,6 +40,16 @@ if [ -z "$found" ] && [ -f "$CPP/deps.txt" ]; then
         found=$line
         break
     done < "$CPP/deps.txt"
+    # build.sh --prefix records a prefix inside the repository relative to
+    # cpp/, so expand it back against this checkout
+    case "$found" in
+        '' | /*) : ;;
+        *) found=$CPP/$found ;;
+    esac
+fi
+
+if [ -z "$found" ] && [ -d "$CPP/deps/usr/include" ]; then
+    found=$CPP/deps
 fi
 
 if [ -z "$found" ]; then

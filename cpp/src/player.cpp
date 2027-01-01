@@ -1298,25 +1298,41 @@ void Player::set_pitch(double semitones) {
     stretcher_.set_pitch_scale(std::pow(2.0, semitones / 12.0));
 }
 
-void Player::reset_speed_pitch() {
+void Player::reset_speed() {
     {
         std::lock_guard<std::mutex> lock(mtx_);
         target_speed_ = 1.0;
-        target_pitch_ = 0.0;
+        // The practice ladder climbs from the chosen speed, so a speed reset starts
+        // it again at 1.00x rather than leaving it where it had got to.
         restart_practice_locked(1.0);
     }
     {
         std::lock_guard<std::mutex> sl(stretcher_mtx_);
         stretcher_.set_time_ratio(1.0);
+    }
+    // '0' means "this file starts fresh" about its speed, so the stored speed goes too.
+    if (settings_ && settings_->save_speed())
+        settings_->clear_speed(settings_key_);
+}
+
+void Player::reset_pitch() {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        target_pitch_ = 0.0;
+    }
+    {
+        std::lock_guard<std::mutex> sl(stretcher_mtx_);
         stretcher_.set_pitch_scale(1.0);
     }
-    // '0' means "this file starts fresh", so the stored values go too.
-    if (settings_) {
-        if (settings_->save_speed())
-            settings_->clear_speed(settings_key_);
-        if (settings_->save_pitch())
-            settings_->clear_pitch(settings_key_);
-    }
+    // The same for the pitch: only its own stored value is dropped, and only when
+    // the store is keeping pitches at all.
+    if (settings_ && settings_->save_pitch())
+        settings_->clear_pitch(settings_key_);
+}
+
+void Player::reset_speed_pitch() {
+    reset_speed();
+    reset_pitch();
 }
 
 double Player::current_logical_time() {

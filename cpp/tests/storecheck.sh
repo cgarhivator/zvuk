@@ -9,10 +9,10 @@
 # file that is not there must read as empty rather than as defaults.  An unset
 # last_dir - the folder the "Load" picker starts in - and a window that was never
 # kept are left out of the file, and a store written before those settings existed
-# must still read.  The six numbers - the percent steps, the seconds an arrow
-# moves the playhead, and the metronome's tempo and meter - are written every
-# time, a file without them reads them as their defaults, and a hand-edited number
-# outside its range reads back clamped.
+# must still read.  The seven numbers - the percent steps, the seconds an arrow
+# moves the playhead, and the metronome's tempo, its practice cap and its meter -
+# are written every time, a file without them reads them as their defaults, and a
+# hand-edited number outside its range reads back clamped.
 #
 #   sh tests/storecheck.sh          needs tests/bin/t_store (tests/run.sh builds it)
 set -e
@@ -68,6 +68,7 @@ practice_step_pct 2
 practice_max_pct 125
 skip_step_sec 7
 metro_bpm 96
+metro_cap_bpm 140
 metro_beats 3
 count 3
 entry plain.wav - -1.500000
@@ -101,6 +102,7 @@ practice_step_pct 1
 practice_max_pct 100
 skip_step_sec 1
 metro_bpm 100
+metro_cap_bpm 250
 metro_beats 4
 count 0
 EOF
@@ -132,6 +134,7 @@ practice_step_pct 1
 practice_max_pct 100
 skip_step_sec 1
 metro_bpm 100
+metro_cap_bpm 250
 metro_beats 4
 count 1
 entry test.wav 1.120000 2.000000
@@ -139,8 +142,9 @@ EOF
 compare "an older store file still reads" "$TMP/cpp_reads_old.txt" "$TMP/want_old.txt"
 
 # A file somebody edited by hand, every number outside the range it belongs to.
-# Each one reads back clamped - including the metronome pair, whose bounds are the
-# metronome's own in src/metronome.h rather than numbers the store invented.
+# Each one reads back clamped - including the metronome's three numbers, whose
+# bounds are the metronome's own in src/metronome.h rather than numbers the store
+# invented.
 cat > "$TMP/edged_store.json" <<'EOF'
 {
   "version": 1,
@@ -151,6 +155,7 @@ cat > "$TMP/edged_store.json" <<'EOF'
   "practice_max_pct": 5000,
   "skip_step_sec": 3600,
   "metro_bpm": 4000,
+  "metro_cap_bpm": 4000,
   "metro_beats": 0
 }
 EOF
@@ -166,6 +171,7 @@ practice_step_pct 1
 practice_max_pct 150
 skip_step_sec 60
 metro_bpm 250
+metro_cap_bpm 250
 metro_beats 1
 count 0
 EOF

@@ -11,6 +11,10 @@ cpp/tests/build-asan/
 # the Windows build's SDL2 download cache (cpp/winbuild.sh)
 cpp/windeps/
 
+# a dependency prefix dropped into the checkout (cpp/deps.sh looks for it here);
+# the extracted tree plus the .deb files it came from, never committed
+cpp/deps/
+
 # AppImage staging directory, the downloaded appimagetool/mksquashfs, and the
 # single-file builds they produce (cpp/appimage.sh)
 cpp/appdir/
@@ -29,6 +33,12 @@ cpp/deps.txt
 # cpp/make_icons.sh copies what the app ships into cpp/appimage/ and
 # cpp/src/appicon.{h,cpp}, and those generated files are committed instead.
 design/
+
+# the hand-drawn layouts the panels are matched against (_layout/menu_layout.png
+# is the help table as sketched).  Design artwork like the icon: what the layout
+# measures is written down in cpp/README.md and checked by tests/src/helpcheck.cpp,
+# so the drawing itself stays in the working directory.
+_layout/
 
 # the scratch list for this checkout: it is not part of the program, so it is
 # kept in the working directory only, untracked by

@@ -120,8 +120,10 @@ double Metronome::beat_period_frames() const {
     return static_cast<double>(sr_) * 60.0 / static_cast<double>(bpm());
 }
 
-void Metronome::set_practice(bool on, int step_bpm) {
+void Metronome::set_practice(bool on, int step_bpm, int max_bpm) {
     step_bpm_.store(std::max(1, step_bpm), std::memory_order_relaxed);
+    cap_bpm_.store(std::max(kMinMetroBpm, std::min(kMaxMetroBpm, max_bpm)),
+                   std::memory_order_relaxed);
     if (practice_.load(std::memory_order_relaxed) == on)
         return;
     // Turning the mode on or off takes the tempo the click is at as the one the
@@ -145,12 +147,24 @@ void Metronome::set_practice_ramp(int step_bpm) {
     practice_rep_.store(1, std::memory_order_relaxed);
 }
 
+void Metronome::set_practice_cap(int max_bpm) {
+    // Only where the ladder stops changes, so it is not re-anchored the way a new step
+    // is: a run that has climbed to 140 keeps the bars it has, and the ceiling it is
+    // now under is applied to the bar after the one playing.
+    cap_bpm_.store(std::max(kMinMetroBpm, std::min(kMaxMetroBpm, max_bpm)),
+                   std::memory_order_relaxed);
+}
+
 bool Metronome::practice_mode() const {
     return practice_.load(std::memory_order_relaxed);
 }
 
 int Metronome::practice_step_bpm() const {
     return step_bpm_.load(std::memory_order_relaxed);
+}
+
+int Metronome::practice_cap() const {
+    return cap_bpm_.load(std::memory_order_relaxed);
 }
 
 int Metronome::base_bpm() const {
@@ -300,14 +314,18 @@ unsigned int Metronome::render(float* out, unsigned int frames) {
             // here, on the thread that owns the grid, and `period` with it - the
             // loop reads `period` again on the next beat, so every gap of the next
             // bar is measured at the new tempo.
-            // The ladder climbs to the fastest tempo this class allows and stays
-            // there: 250 BPM is the metronome's own ceiling, and the practice ramp
-            // of a song never asks the click to go faster than it can go.
+            // The ladder climbs to its cap and stays there.  The cap is the tools
+            // panel's "BPM practice cap" row and defaults to this class's own fastest tempo,
+            // so it is the practice ramp of a song that decides how high the click
+            // is asked to go.  A cap under the tempo the run started from is read as
+            // the base itself: the click holds that tempo rather than being pulled
+            // down below where it began.
             if (practice) {
                 const int step = std::max(1, step_bpm_.load(std::memory_order_relaxed));
+                const int base = base_bpm_.load(std::memory_order_relaxed);
+                const int ceiling = std::max(base, cap_bpm_.load(std::memory_order_relaxed));
                 const int rep = practice_rep_.fetch_add(1, std::memory_order_relaxed);
-                const int rung = std::min(kMaxMetroBpm,
-                                          base_bpm_.load(std::memory_order_relaxed) + step * rep);
+                const int rung = std::min(ceiling, base + step * rep);
                 if (rung != bpm) {
                     bpm = rung;
                     bpm_.store(rung, std::memory_order_relaxed);

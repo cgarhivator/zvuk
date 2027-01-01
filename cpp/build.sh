@@ -7,7 +7,8 @@
 #
 #   sh cpp/build.sh                  configure (once) and build cpp/build
 #   sh cpp/build.sh --prefix <path>  build against this deps prefix and remember
-#                                    it in cpp/deps.txt
+#                                    it in cpp/deps.txt - relative to cpp/ when
+#                                    the prefix lives in the repository
 #   sh cpp/build.sh --reconfigure    discard cpp/build and configure from scratch
 #   sh cpp/build.sh --install        also cmake --install into cpp/dist
 #   sh cpp/build.sh --tests          also run the test suite
@@ -34,17 +35,35 @@ TESTS=0
 CLEAN=0
 PREFIX=${WF_DEPS_PREFIX:-}
 
+# Record the dependency prefix for cpp/deps.sh, and print it as an absolute path
+# for cmake to use.  A relative --prefix is resolved from the current directory
+# first, then from cpp/ (so "cpp/deps" and "deps" both work).  A prefix inside
+# the repository is recorded relative to cpp/ - "deps" for cpp/deps - so renaming
+# or moving this checkout does not invalidate what was written.
+record_prefix() {
+    path=$1
+    if [ ! -d "$path" ] && [ -d "$CPP/$path" ]; then
+        path=$CPP/$path
+    fi
+    if [ -d "$path" ]; then
+        path=$(CDPATH= cd -- "$path" && pwd)
+    fi
+    case "$path" in
+        "$CPP"/*) printf '%s\n' "${path#"$CPP"/}" > "$CPP/deps.txt" ;;
+        *) printf '%s\n' "$path" > "$CPP/deps.txt" ;;
+    esac
+    printf '%s\n' "$path"
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --prefix)
             shift
             [ $# -gt 0 ] || { echo "build.sh: --prefix needs a path" >&2; exit 2; }
-            PREFIX=$1
-            printf '%s\n' "$PREFIX" > "$CPP/deps.txt"
+            PREFIX=$(record_prefix "$1")
             ;;
         --prefix=*)
-            PREFIX=${1#--prefix=}
-            printf '%s\n' "$PREFIX" > "$CPP/deps.txt"
+            PREFIX=$(record_prefix "${1#--prefix=}")
             ;;
         --reconfigure) RECONFIGURE=1 ;;
         --install) INSTALL=1 ;;

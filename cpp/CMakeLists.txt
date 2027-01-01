@@ -25,11 +25,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # system -dev packages are not installed:
 #   cmake -B build -DWF_DEPS_PREFIX=/path/to/prefix
 #     or  WF_DEPS_PREFIX=/path/to/prefix cmake -B build
-#     or  let cpp/build.sh / cpp/deps.sh decide (they read cpp/deps.txt).
+#     or  let cpp/build.sh / cpp/deps.sh decide (they read cpp/deps.txt, else a
+#         cpp/deps prefix kept in this repository).
+# A cpp/deps directory here is picked up even by a plain cmake invocation, so a
+# tree that carries its own dependencies configures without arguments.
 # Nothing here names a concrete machine path, so the tree builds wherever it is
 # placed; without a prefix it uses the system packages.
 if(NOT WF_DEPS_PREFIX AND DEFINED ENV{WF_DEPS_PREFIX})
     set(WF_DEPS_PREFIX "$ENV{WF_DEPS_PREFIX}")
+endif()
+if(NOT WF_DEPS_PREFIX AND IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/deps/usr/lib")
+    set(WF_DEPS_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/deps")
 endif()
 if(WF_DEPS_PREFIX)
     if(NOT IS_DIRECTORY "${WF_DEPS_PREFIX}")
